@@ -1847,7 +1847,7 @@ requires-dist = [
     { name = "langgraph-store-mongodb", specifier = ">=0.1.0" },
     { name = "markdownify", specifier = ">=0.14.1" },
     { name = "mcp", specifier = ">=2.3.0" },
-    { name = "oidcauthlib", specifier = ">=3.0.30" },
+    { name = "oidcauthlib", specifier = ">=3.3.0" },
     { name = "openai", specifier = ">=2.5.0" },
     { name = "py-key-value-aio", specifier = ">=0.4.4" },
     { name = "pydantic", specifier = ">=2.0,<3.0.0" },
@@ -2434,7 +2434,7 @@ wheels = [
 
 [[package]]
 name = "oidcauthlib"
-version = "3.0.30"
+version = "3.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "authlib" },
@@ -2450,9 +2450,9 @@ dependencies = [
     { name = "simple-container" },
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/84/80/69d91820b9c9fca24c286e24ffd810eef6bfd78d8be19da3a76a9d70e12d/oidcauthlib-3.0.30.tar.gz", hash = "sha256:7b90ae44eb6d2a6e1a1d82078a5fe1520cfbc007086df290a980df8b131d30d8", size = 86172, upload-time = "2026-11-01T02:23:59.172Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/52/fd/004553329d9f62f65c58f38d44d9cf0b422456035d768712ff925a095e36/oidcauthlib-3.3.0.tar.gz", hash = "sha256:8c5e1477961d18a96bb8b4980e4f15b0a7b85931cd3cab6df12021e9202d5644", size = 99977, upload-time = "2026-12-01T19:34:53.367Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c6/96/c6950b3aabd014c25dca32ebd39e8a65c9a565069751e8f157cd97b6452f/oidcauthlib-3.0.30-py3-none-any.whl", hash = "sha256:3625fefcd4ef4f587e8e60fc9beae48821c2273701318d5d8cc99eaf9e01c02d", size = 114017, upload-time = "2026-11-01T02:23:58.157Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/e0/352dba0fa081efe92dc89736474ab31d2db42645ec040332377b8916e17a/oidcauthlib-3.3.0-py3-none-any.whl", hash = "sha256:ab55269f49f166776335d0ea157981962d89ad5a22ec369e7d8ec0b6cea32ea6", size = 128588, upload-time = "2026-12-01T19:34:52.285Z" },
 ]
 
 [[package]]
