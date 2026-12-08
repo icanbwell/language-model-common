@@ -8,6 +8,9 @@ from oidcauthlib.utilities.environment.oidc_environment_variables import (
     OidcEnvironmentVariables,
 )
 
+from languagemodelcommon.exceptions.model_configuration_exception import (
+    ModelConfigurationException,
+)
 from languagemodelcommon.mcp.mcp_client.negotiation_mode import (
     McpProtocolNegotiationMode,
 )
@@ -562,7 +565,16 @@ class LanguageModelCommonEnvironmentVariables(
 
     @property
     def default_model_name(self) -> str:
-        return os.environ.get("DEFAULT_MODEL_NAME", DEFAULT_BEDROCK_MODEL_NAME)
+        configured_model_name = os.environ.get("DEFAULT_MODEL_NAME")
+        if configured_model_name is not None:
+            return configured_model_name
+        provider = self.default_model_provider
+        if provider != "bedrock":
+            # The built-in default is a Bedrock model ID; another provider cannot use it.
+            raise ModelConfigurationException(
+                f"DEFAULT_MODEL_NAME must be set when DEFAULT_MODEL_PROVIDER is '{provider}'"
+            )
+        return DEFAULT_BEDROCK_MODEL_NAME
 
     @property
     def default_llm_model(self) -> str:
