@@ -21,6 +21,7 @@ DEFAULT_STREAMING_BUFFER_FLUSH_INTERVAL_SECONDS = 0.05
 DEFAULT_LANGGRAPH_MAX_CONCURRENCY = 4
 DEFAULT_LANGGRAPH_RECURSION_LIMIT = 100
 DEFAULT_MCP_TOOL_HEARTBEAT_INTERVAL_SECONDS = 15.0
+DEFAULT_BEDROCK_MODEL_NAME = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 
 # Default generic error message when not exposing technical details
 DEFAULT_GENERIC_ERROR_MESSAGE = (
@@ -561,10 +562,7 @@ class LanguageModelCommonEnvironmentVariables(
 
     @property
     def default_model_name(self) -> str:
-        return os.environ.get(
-            "DEFAULT_MODEL_NAME",
-            "us.anthropic.claude-3-5-haiku-20241022-v1:0",
-        )
+        return os.environ.get("DEFAULT_MODEL_NAME", DEFAULT_BEDROCK_MODEL_NAME)
 
     @property
     def default_llm_model(self) -> str:

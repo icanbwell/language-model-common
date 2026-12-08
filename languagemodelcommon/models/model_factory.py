@@ -19,6 +19,7 @@ from languagemodelcommon.configs.schemas.config_schema import (
     ChatModelConfig,
 )
 from languagemodelcommon.utilities.environment.language_model_common_environment_variables import (
+    DEFAULT_BEDROCK_MODEL_NAME,
     LanguageModelCommonEnvironmentVariables,
 )
 from languagemodelcommon.utilities.logger.log_levels import SRC_LOG_LEVELS
@@ -61,10 +62,7 @@ class ModelFactory:
             default_model_name: str = (
                 self._environment_variables.default_model_name
                 if self._environment_variables
-                else os.environ.get(
-                    "DEFAULT_MODEL_NAME",
-                    "us.anthropic.claude-3-5-haiku-20241022-v1:0",
-                )
+                else os.environ.get("DEFAULT_MODEL_NAME", DEFAULT_BEDROCK_MODEL_NAME)
             )
             model_config = ModelConfig(
                 provider=default_model_provider, model=default_model_name
