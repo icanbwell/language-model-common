@@ -14,11 +14,11 @@ from languagemodelcommon.exceptions.model_configuration_exception import (
 )
 from languagemodelcommon.models.bedrock_models import (
     ALLOWED_BEDROCK_MODELS,
+    DEFAULT_BEDROCK_MODEL_NAME,
     RETIRED_BEDROCK_MODELS,
 )
 from languagemodelcommon.models.model_factory import ModelFactory
 from languagemodelcommon.utilities.environment.language_model_common_environment_variables import (
-    DEFAULT_BEDROCK_MODEL_NAME,
     LanguageModelCommonEnvironmentVariables,
 )
 
@@ -46,7 +46,10 @@ def test_bedrock_default_is_allowlisted_and_not_retired() -> None:
     ("provider", "model_name", "expected"),
     [
         (None, None, DEFAULT_BEDROCK_MODEL_NAME),
+        (None, "", DEFAULT_BEDROCK_MODEL_NAME),
+        (None, "   ", DEFAULT_BEDROCK_MODEL_NAME),
         (None, OVERRIDE_MODEL_NAME, OVERRIDE_MODEL_NAME),
+        (None, f"  {OVERRIDE_MODEL_NAME}  ", OVERRIDE_MODEL_NAME),
         ("openai", "gpt-4o", "gpt-4o"),
     ],
 )
@@ -66,11 +69,16 @@ def test_default_model_name_resolution(
     assert default_model_name == expected
 
 
-@pytest.mark.parametrize("provider", ["openai", "google"])
+@pytest.mark.parametrize(
+    ("provider", "model_name"),
+    [("openai", None), ("google", None), ("openai", ""), ("google", "   ")],
+)
 def test_non_bedrock_provider_without_model_name_is_a_configuration_error(
-    monkeypatch: pytest.MonkeyPatch, provider: str
+    monkeypatch: pytest.MonkeyPatch, provider: str, model_name: str | None
 ) -> None:
     monkeypatch.setenv("DEFAULT_MODEL_PROVIDER", provider)
+    if model_name is not None:
+        monkeypatch.setenv("DEFAULT_MODEL_NAME", model_name)
 
     with pytest.raises(ModelConfigurationException) as raised:
         _ = LanguageModelCommonEnvironmentVariables().default_model_name
@@ -83,6 +91,7 @@ def test_non_bedrock_provider_without_model_name_is_a_configuration_error(
     ("model_name", "expected"),
     [
         (None, DEFAULT_BEDROCK_MODEL_NAME),
+        ("", DEFAULT_BEDROCK_MODEL_NAME),
         (OVERRIDE_MODEL_NAME, OVERRIDE_MODEL_NAME),
     ],
 )

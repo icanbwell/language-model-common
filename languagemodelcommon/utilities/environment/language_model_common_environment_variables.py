@@ -14,6 +14,10 @@ from languagemodelcommon.exceptions.model_configuration_exception import (
 from languagemodelcommon.mcp.mcp_client.negotiation_mode import (
     McpProtocolNegotiationMode,
 )
+from languagemodelcommon.models.bedrock_models import (
+    BEDROCK_PROVIDER,
+    DEFAULT_BEDROCK_MODEL_NAME,
+)
 from languagemodelcommon.configs.prompt_library.prompt_library_environment_variables import (
     PromptLibraryEnvironmentVariables,
 )
@@ -24,13 +28,30 @@ DEFAULT_STREAMING_BUFFER_FLUSH_INTERVAL_SECONDS = 0.05
 DEFAULT_LANGGRAPH_MAX_CONCURRENCY = 4
 DEFAULT_LANGGRAPH_RECURSION_LIMIT = 100
 DEFAULT_MCP_TOOL_HEARTBEAT_INTERVAL_SECONDS = 15.0
-DEFAULT_BEDROCK_MODEL_NAME = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 
 # Default generic error message when not exposing technical details
 DEFAULT_GENERIC_ERROR_MESSAGE = (
     "I ran into an issue processing your request. "
     "Could you try asking again? If it persists, rephrasing might help."
 )
+
+
+def resolve_default_model_name(
+    *, configured_model_name: str | None, provider: str
+) -> str:
+    """The model name to use when a chat model config names none.
+
+    A blank configured name counts as unset. The built-in default is a Bedrock
+    model ID, so any other provider must configure its own name.
+    """
+    model_name = (configured_model_name or "").strip()
+    if model_name:
+        return model_name
+    if provider != BEDROCK_PROVIDER:
+        raise ModelConfigurationException(
+            f"DEFAULT_MODEL_NAME must be set when DEFAULT_MODEL_PROVIDER is '{provider}'"
+        )
+    return DEFAULT_BEDROCK_MODEL_NAME
 
 
 class LanguageModelCommonEnvironmentVariables(
@@ -561,20 +582,14 @@ class LanguageModelCommonEnvironmentVariables(
 
     @property
     def default_model_provider(self) -> str:
-        return os.environ.get("DEFAULT_MODEL_PROVIDER", "bedrock")
+        return os.environ.get("DEFAULT_MODEL_PROVIDER", BEDROCK_PROVIDER)
 
     @property
     def default_model_name(self) -> str:
-        configured_model_name = os.environ.get("DEFAULT_MODEL_NAME")
-        if configured_model_name is not None:
-            return configured_model_name
-        provider = self.default_model_provider
-        if provider != "bedrock":
-            # The built-in default is a Bedrock model ID; another provider cannot use it.
-            raise ModelConfigurationException(
-                f"DEFAULT_MODEL_NAME must be set when DEFAULT_MODEL_PROVIDER is '{provider}'"
-            )
-        return DEFAULT_BEDROCK_MODEL_NAME
+        return resolve_default_model_name(
+            configured_model_name=os.environ.get("DEFAULT_MODEL_NAME"),
+            provider=self.default_model_provider,
+        )
 
     @property
     def default_llm_model(self) -> str:
