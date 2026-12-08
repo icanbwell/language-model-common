@@ -5,9 +5,10 @@ of its life"), the failure behind INC-347. Every ID below returned that error fr
 GetFoundationModel in us-east-1 on 2026-12-08 (BAI-2324).
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from langchain_aws import ChatBedrockConverse
 
 from languagemodelcommon.configs.schemas.config_schema import ChatModelConfig
 from languagemodelcommon.models.bedrock_models import ALLOWED_BEDROCK_MODELS
@@ -62,13 +63,12 @@ class TestDefaultModelIsNotRetired:
             monkeypatch.delenv(name, raising=False)
         factory = ModelFactory(aws_client_factory=MagicMock())
 
-        with patch.object(
-            ModelFactory, "_create_converse_bedrock_model"
-        ) as create_converse_model:
-            factory.get_model(ChatModelConfig(id="default", name="default"))
+        chat_model = factory.get_model(
+            chat_model_config=ChatModelConfig(id="default", name="default")
+        )
 
-        model_name = create_converse_model.call_args.kwargs["model_name"]
-        assert model_name not in RETIRED_BEDROCK_MODEL_IDS
+        assert isinstance(chat_model, ChatBedrockConverse)
+        assert chat_model.model_id not in RETIRED_BEDROCK_MODEL_IDS
 
 
 def test_allowlist_has_no_retired_models() -> None:
