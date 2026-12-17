@@ -55,8 +55,6 @@ def _install_url_token_redaction() -> None:
         httpx_logger.addFilter(_RedactUrlTokenFilter())
 
 
-_install_url_token_redaction()
-
 _DEFAULT_API_BASE = "https://api.github.com"
 _API_VERSION = "2022-11-28"
 _CHUNK_SIZE_BYTES = 1024 * 256
@@ -79,6 +77,17 @@ class GithubTarballClient:
         max_archive_bytes: int = 256 * _MEBIBYTE,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        """Configure the client.
+
+        Args:
+            api_base: GitHub REST API base URL (override for GitHub Enterprise).
+            connect_timeout_seconds: Connect timeout; also used as the connection-pool timeout.
+            read_timeout_seconds: Read and write timeout for each chunk of the response.
+            max_archive_bytes: Largest archive accepted; a larger one raises ``PermanentDownloadError``.
+            transport: httpx transport to use instead of the network. A test seam.
+        """
+        # Installed here, not at import, so importing the module never changes global logging state.
+        _install_url_token_redaction()
         if max_archive_bytes < 1:
             raise ValueError("max_archive_bytes must be at least 1")
         self._api_base = api_base.rstrip("/")

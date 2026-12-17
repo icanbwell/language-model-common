@@ -57,7 +57,9 @@ class TarballSource(Protocol):
         ref: str | None,
         github_token: str | None,
         destination: Path,
-    ) -> int: ...
+    ) -> int:
+        """Write the gzip tarball of ``owner/repository`` at ``ref`` to ``destination``; return its size in bytes."""
+        ...
 
 
 class GithubDirectoryDownloader:
@@ -82,6 +84,11 @@ class GithubDirectoryDownloader:
     _MAX_SYMLINK_DEPTH = 5
 
     def __init__(self, *, tarball_client: TarballSource | None = None) -> None:
+        """Create a downloader.
+
+        Args:
+            tarball_client: Source of repository tarballs. Defaults to ``GithubTarballClient``; tests inject a fake.
+        """
         self._last_probed_at: dict[str, float] = {}
         self._tarball_client: TarballSource = (
             tarball_client if tarball_client is not None else GithubTarballClient()
@@ -471,7 +478,13 @@ class GithubDirectoryDownloader:
         with tarfile.open(archive_path, mode=_TAR_GZ_MODE) as archive:
             for member in archive:
                 repository_parts = self._repository_relative_parts(name=member.name)
-                if repository_parts is None or not (member.isfile() or member.issym()):
+                if repository_parts is None:
+                    logger.warning(
+                        "Skipping archive entry with an unsafe name (name length %d)",
+                        len(member.name),
+                    )
+                    continue
+                if not (member.isfile() or member.issym()):
                     continue
                 destination_parts = self._destination_parts(
                     repository_parts=repository_parts, source_parts=source_parts

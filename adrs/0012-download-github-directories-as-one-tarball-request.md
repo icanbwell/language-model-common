@@ -73,10 +73,10 @@ warning, as the per-file download did, so one LFS file does not stop all config 
   live download token. The client installs a filter on the `httpx` logger that masks `token=` values.
 * The tarball client exists in two packages. A fix to one needs the same fix in the other.
 * The 15000 per hour limit is still shared and the number of downloads is unchanged. A TTL for repeated reads of
-  the same path is a separate change (it needs its own ADR: size, TTL, eviction, and the plugin-approvals fetch
+  the same path is a separate change (tracked under BAI-2378) (it needs its own ADR: size, TTL, eviction, and the plugin-approvals fetch
   that downloads fresh on purpose, BAI-1609).
 * `fsspec` is no longer imported by this package. The unused `fsspec` dependency stays in `pyproject.toml` for now:
   re-locking in the dev container rewrote the whole `uv.lock` (lock format and unrelated version bumps), so its
-  removal is a separate change.
+  removal is a separate change (tracked under BAI-2378).
 * Not verified: behaviour with the GitHub App installation token in a deployed environment (the framework change
   states the same gap).

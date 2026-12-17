@@ -1,6 +1,7 @@
 """BAI-2515: the downloader fetches a repository as one tarball request and extracts the same layout the
 per-file (fsspec) download produced. GitHub is the external boundary and is faked."""
 
+import os
 from pathlib import Path
 
 import httpx
@@ -10,6 +11,7 @@ from languagemodelcommon.configs.config_reader.github_directory_downloader impor
     GithubDirectoryDownloader,
 )
 from languagemodelcommon.configs.config_reader.github_tarball_client import (
+    GithubTarballClient,
     PermanentDownloadError,
 )
 from tests.configs.github_tarball_support import (
@@ -291,14 +293,51 @@ async def test_cache_directory_is_not_owner_only(tmp_path: Path) -> None:
     """A reader running under another UID must still be able to read the swapped-in cache directory."""
     archive = build_archive(files={"configs/a.json": "{}"})
 
-    result = await _downloader(FakeTarballSource(archive=archive)).download(
+    previous_umask = os.umask(0o022)
+    try:
+        result = await _downloader(FakeTarballSource(archive=archive)).download(
+            source_uri="github://o/r/configs?ref=main",
+            github_token=None,
+            cache_path=tmp_path,
+        )
+    finally:
+        os.umask(previous_umask)
+
+    assert result is not None
+    assert result.parent.stat().st_mode & 0o755 == 0o755
+
+
+@pytest.mark.asyncio
+async def test_default_construction_downloads_through_the_github_tarball_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The helper builds ``GithubDirectoryDownloader()`` with no arguments, so the default must reach the real client."""
+    archive = build_archive(files={"configs/a.json": "{}"})
+    calls: list[tuple[str, str, str | None]] = []
+
+    def fake_download(
+        self: GithubTarballClient,
+        *,
+        owner: str,
+        repository: str,
+        ref: str | None,
+        github_token: str | None,
+        destination: Path,
+    ) -> int:
+        calls.append((owner, repository, ref))
+        destination.write_bytes(archive)
+        return len(archive)
+
+    monkeypatch.setattr(GithubTarballClient, "download", fake_download)
+
+    result = await GithubDirectoryDownloader().download(
         source_uri="github://o/r/configs?ref=main",
-        github_token=None,
+        github_token="t",
         cache_path=tmp_path,
     )
 
     assert result is not None
-    assert result.parent.stat().st_mode & 0o077 != 0
+    assert calls == [("o", "r", "main")]
 
 
 @pytest.mark.asyncio
