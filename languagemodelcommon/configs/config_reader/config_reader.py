@@ -383,8 +383,8 @@ class ConfigReader:
     ) -> OverrideReadResult:
         """Read one override from its source and classify the outcome.
 
-        A bare ``FileNotFoundError`` is ambiguous (fsspec raises it for any
-        non-2xx reply, e.g. a bad token or rate limit). With ``confirm_absent``
+        A bare ``FileNotFoundError`` is ambiguous (GitHub also answers 404 for a
+        private repo the token cannot see). With ``confirm_absent``
         it is classified ``ABSENT`` only after GitHub positively shows the
         directory is missing; otherwise ``FAILED``.
         """

@@ -4,7 +4,7 @@ This module isolates GitHub-specific download, token handling, tempdir
 caching, URL conversion, and URI joining so that :class:`ConfigReader`
 and other readers stay focused on reading and parsing configuration files.
 
-All GitHub access uses the fsspec-based ``github://`` URI scheme.
+All GitHub access uses the ``github://`` URI scheme, downloaded as one tarball request.
 ``https://github.com/`` URLs are converted to ``github://`` before download.
 """
 
@@ -150,7 +150,7 @@ class GitHubDirectoryHelper:
         """Resolve a GitHub path to a local directory.
 
         Accepts ``github://`` URIs, ``https://github.com/`` URLs, or local paths.
-        GitHub paths are downloaded via fsspec; local paths are returned as-is.
+        GitHub paths are downloaded as one tarball request; local paths are returned as-is.
 
         ``log_diagnostics_on_not_found`` (BAI-941): pass ``False`` when the
         caller already treats a missing path as expected/benign (e.g. an
@@ -179,7 +179,7 @@ class GitHubDirectoryHelper:
         log_diagnostics_on_not_found: bool = True,
         raise_on_lock_held: bool = False,
     ) -> Path | None:
-        """Download a ``github://`` URI to a local cache directory using fsspec.
+        """Download a ``github://`` URI to a local cache directory as one tarball request.
 
         The cache directory defaults to ``{tempdir}/github_config_cache`` and can
         be overridden with ``GITHUB_CONFIG_CACHE_DIR``.
@@ -248,8 +248,8 @@ class GitHubDirectoryHelper:
     async def confirm_directory_absent(self, *, github_uri: str) -> bool:
         """Return True only if GitHub positively shows the directory is missing.
 
-        fsspec raises a bare ``FileNotFoundError`` for any non-2xx reply (bad
-        token, rate limit, private repo), so that exception alone does not prove
+        A ``FileNotFoundError`` from the download also covers a 404 for a private
+        repo the token cannot see, so that exception alone does not prove
         absence. This lists the parent directory with a status-checked request:
         200 with a listing that lacks the name is real absence. Anything else
         (non-200, error, truncated listing) returns False (unconfirmed).

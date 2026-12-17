@@ -2,7 +2,7 @@
 loop, retries back off with ``asyncio.sleep``, concurrent same-target downloads
 are safe, and lock-held is reported explicitly.
 
-GitHub (fsspec / HTTP) is the external boundary and is faked.
+GitHub (the tarball request) is the external boundary and is faked.
 """
 
 import asyncio
@@ -29,6 +29,7 @@ from languagemodelcommon.configs.config_reader.override_read_result import (
 from languagemodelcommon.utilities.environment.language_model_common_environment_variables import (
     LanguageModelCommonEnvironmentVariables,
 )
+from tests.configs.github_tarball_support import FakeTarballSource, build_archive
 
 HELPER_ASYNC_CLIENT = "languagemodelcommon.configs.config_reader.github_directory_helper.httpx.AsyncClient"
 SOURCE_URI = "github://org/repo/configs/clients/client-a?ref=main"
@@ -122,31 +123,24 @@ async def test_retry_backoff_uses_async_sleep(
 # --- concurrent same-target downloads --------------------------------------------
 
 
-class _FakeFilesystem:
-    def get(self, source_path: str, dest: str, recursive: bool = False) -> None:
-        time.sleep(0.05)
-        content = Path(dest, source_path.rsplit("/", 1)[-1])
-        content.mkdir(parents=True, exist_ok=True)
-        (content / "model.json").write_text("{}", encoding="utf-8")
-
-
 async def test_concurrent_downloads_of_one_target_do_not_corrupt_it(
     tmp_path: Path,
 ) -> None:
-    downloader = GithubDirectoryDownloader()
-
-    with patch(
-        "languagemodelcommon.configs.config_reader.github_directory_downloader.fsspec.filesystem",
-        return_value=_FakeFilesystem(),
-    ):
-        results = await asyncio.gather(
-            *[
-                downloader.download(
-                    source_uri=SOURCE_URI, github_token=None, cache_path=tmp_path
-                )
-                for _ in range(6)
-            ]
+    downloader = GithubDirectoryDownloader(
+        tarball_client=FakeTarballSource(
+            archive=build_archive(files={"configs/clients/client-a/model.json": "{}"}),
+            delay_seconds=0.05,
         )
+    )
+
+    results = await asyncio.gather(
+        *[
+            downloader.download(
+                source_uri=SOURCE_URI, github_token=None, cache_path=tmp_path
+            )
+            for _ in range(6)
+        ]
+    )
 
     # Final state is what matters: a caller may briefly see the directory
     # mid-swap (pre-existing, also across workers), but once all downloads
