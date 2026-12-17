@@ -110,6 +110,63 @@ async def test_symlink_is_written_as_the_content_of_its_target(tmp_path: Path) -
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("source_path", "expected"),
+    [
+        ("clients/a", {"own.md": "a"}),
+        ("clients", {"a/own.md": "a", "a/link.md": "b", "b/secret.md": "b"}),
+        (
+            "",
+            {
+                "clients/a/own.md": "a",
+                "clients/a/link.md": "b",
+                "clients/b/secret.md": "b",
+            },
+        ),
+    ],
+    ids=[
+        "sibling-target-outside-the-path-is-skipped",
+        "target-inside-the-path-is-followed",
+        "repository-root-follows-it",
+    ],
+)
+async def test_symlink_targets_are_confined_to_the_requested_path(
+    tmp_path: Path, source_path: str, expected: dict[str, str]
+) -> None:
+    """One client's overrides directory must not receive a file copied from another client's directory."""
+    archive = build_archive(
+        files={"clients/a/own.md": "a", "clients/b/secret.md": "b"},
+        symlinks={"clients/a/link.md": "../b/secret.md"},
+    )
+
+    result = await _downloader(FakeTarballSource(archive=archive)).download(
+        source_uri=f"github://o/r/{source_path}?ref=main".replace("r/?", "r?"),
+        github_token=None,
+        cache_path=tmp_path,
+    )
+
+    assert result is not None
+    assert _tree(result) == expected
+
+
+@pytest.mark.asyncio
+async def test_symlink_named_as_the_path_whose_target_is_outside_its_directory_is_not_found(
+    tmp_path: Path,
+) -> None:
+    archive = build_archive(
+        files={"clients/b/secret.md": "b"},
+        symlinks={"clients/a/link.md": "../b/secret.md"},
+    )
+
+    with pytest.raises(FileNotFoundError):
+        await _downloader(FakeTarballSource(archive=archive)).download(
+            source_uri="github://o/r/clients/a/link.md?ref=main",
+            github_token=None,
+            cache_path=tmp_path,
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "symlinks",
     [{"docs/escape.md": "../../outside.md"}, {"docs/dangling.md": "missing.md"}],
     ids=["leaves-repository", "points-at-nothing"],

@@ -49,8 +49,9 @@ temporary file and extracts the same layout the per-file download produced:
 
 * a `source_path` keeps its last component (`a/b/c.md` with `source_path='a/b'` lands at `b/c.md`);
 * no `source_path` extracts the repository root and skips top-level `.git` and `.github`;
-* symlinks are written as the content of their target (never created on disk); entries that leave the
-  repository, devices and hard links are skipped; extracted bytes are capped at 512 MiB.
+* symlinks are written as the content of their target (never created on disk), and only when the target is
+  inside the requested `source_path`, so a download of one directory never copies in a file from a sibling
+  directory; entries that leave the repository, devices and hard links are skipped; extracted bytes are capped at 512 MiB.
 
 Error mapping: a 404 and a `source_path` missing from the archive both raise `FileNotFoundError` (not retried,
 diagnostic probe as before); any other HTTP error is retried and then raised as `ValueError` chained to the

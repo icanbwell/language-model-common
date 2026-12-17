@@ -497,7 +497,9 @@ class GithubDirectoryDownloader:
                         "Skipping archive entry outside the target directory"
                     )
                     continue
-                source_file = self._open_member(archive=archive, member=member)
+                source_file = self._open_member(
+                    archive=archive, member=member, source_parts=source_parts
+                )
                 if source_file is None:
                     logger.warning(
                         "Skipping an archive symlink that does not resolve to a file in the repository"
@@ -544,15 +546,21 @@ class GithubDirectoryDownloader:
 
     @staticmethod
     def _open_member(
-        *, archive: tarfile.TarFile, member: tarfile.TarInfo
+        *,
+        archive: tarfile.TarFile,
+        member: tarfile.TarInfo,
+        source_parts: tuple[str, ...],
     ) -> IO[bytes] | None:
         """Content of a file entry. A symlink yields the content of the file it points at.
 
         The per-file download followed a symlink and wrote the target's content as a regular
         file. Resolving the target inside the archive gives the same output and never creates
         a link on disk. A link that leaves the repository, points at nothing, or chains more
-        than ``_MAX_SYMLINK_DEPTH`` links is skipped.
+        than ``_MAX_SYMLINK_DEPTH`` links is skipped. A link that points outside the requested
+        ``source_path`` is skipped too, so a download of one directory (for example one client's
+        overrides) never copies in a file from a sibling directory.
         """
+        scope = source_parts
         current = member
         for _ in range(GithubDirectoryDownloader._MAX_SYMLINK_DEPTH + 1):
             if not current.issym():
@@ -562,6 +570,14 @@ class GithubDirectoryDownloader:
                 posixpath.join(posixpath.dirname(relative), current.linkname)
             )
             if target.startswith(("..", "/")):
+                return None
+            if current is member and tuple(relative.split("/")) == source_parts:
+                # source_path names this symlink itself: its scope is the directory that holds it.
+                scope = source_parts[:-1]
+            if tuple(target.split("/"))[: len(scope)] != scope:
+                logger.warning(
+                    "Skipping a symlink that points outside the requested path"
+                )
                 return None
             try:
                 current = archive.getmember(f"{root}/{target}")
