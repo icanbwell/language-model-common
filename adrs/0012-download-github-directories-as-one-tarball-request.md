@@ -81,3 +81,22 @@ warning, as the per-file download did, so one LFS file does not stop all config 
   removal is a separate change (tracked under BAI-2378).
 * Not verified: behaviour with the GitHub App installation token in a deployed environment (the framework change
   states the same gap).
+
+## Follow-up: BAI-2539 hardening
+
+An adversarial review of the 4.7.1 bump in a consumer (mcp-fhir-agent #1414) found gaps that make a failure of this
+download hard to see or tell apart. All changes are additive and keep the defaults.
+
+* **Archive size.** The client logs a WARNING when an archive is over half of the cap. `GITHUB_ARCHIVE_MAX_BYTES`
+  (read by `GitHubDirectoryHelper`) and `GithubDirectoryDownloader(max_archive_bytes=...)` set the cap; the default
+  stays 256 MiB. This resolves the "a consumer cannot raise it" note above.
+* **`export-ignore` / `export-subst`.** A `.gitattributes` in the archive that uses either logs a WARNING (the fact
+  only, never the file's content), because `git archive` then drops or rewrites files without an error.
+* **Redirect token.** `redact_codeload_url_token()` is public so a caller can mask the `token=` value in other sinks
+  that record request URLs (for example an OpenTelemetry httpx hook). The library still wires only the stdlib
+  `httpx` logger itself.
+* **404 diagnostics.** A 404 on the archive request logs GitHub's own answer (message, rate limit headers) and makes
+  no Contents API request. The probe stays for the case where the archive downloaded but lacks the path.
+* **Typed transport error.** `TarballTransportError` (a `ValueError`) is raised when the request fails before any
+  response (DNS, connect, timeout, reset), including after retries are exhausted, so a caller can tell an
+  unreachable GitHub from a bad path or ref and choose fail-open or fail-closed on purpose.

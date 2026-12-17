@@ -235,7 +235,11 @@ class GitHubDirectoryHelper:
         cache_dir.mkdir(parents=True, exist_ok=True)
         github_token = await self._resolve_github_token()
 
-        downloader = GithubDirectoryDownloader()
+        downloader = GithubDirectoryDownloader(
+            max_archive_bytes=(
+                env.github_archive_max_bytes if env is not None else None
+            )
+        )
         return await downloader.download(
             source_uri=github_uri,
             github_token=github_token,

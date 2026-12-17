@@ -29,7 +29,6 @@ from languagemodelcommon.utilities.environment.language_model_common_environment
 from tests.configs.github_tarball_support import (
     FakeTarballSource,
     build_archive,
-    http_error,
 )
 
 
@@ -665,10 +664,11 @@ class _FakeHttpxClient:
 
 
 def _not_found_source() -> FakeTarballSource:
-    """GitHub answers 404 for a missing repo, a missing ref, or a private repo the token cannot see."""
-    return FakeTarballSource(
-        errors=[http_error(status_code=404, message="Not Found")] * 3
-    )
+    """The archive downloads but does not contain the requested path, so the Contents API probe is what explains it.
+
+    (A 404 on the archive request itself is explained by that response and makes no probe request.)
+    """
+    return FakeTarballSource(archive=build_archive(files={"unrelated/readme.md": "x"}))
 
 
 @pytest.mark.asyncio

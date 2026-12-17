@@ -3,6 +3,7 @@ per-file (fsspec) download produced. GitHub is the external boundary and is fake
 
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from languagemodelcommon.configs.config_reader.github_directory_downloader impor
 from languagemodelcommon.configs.config_reader.github_tarball_client import (
     GithubTarballClient,
     PermanentDownloadError,
+    TarballTransportError,
 )
 from tests.configs.github_tarball_support import (
     FakeTarballSource,
@@ -424,3 +426,144 @@ async def test_failed_download_keeps_the_previous_cache_and_leaves_no_staging(
         if ".staging." in p.name or ".archive." in p.name or ".old." in p.name
     ]
     assert leftovers == []
+
+
+@pytest.mark.asyncio
+async def test_archive_404_logs_githubs_answer_and_makes_no_contents_api_probe(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The refused archive response already says why (missing repo, ref or private repo); no REST call is spent."""
+    source = FakeTarballSource(
+        errors=[
+            http_error(
+                status_code=404,
+                headers={"X-RateLimit-Remaining": "4999"},
+                message="Not Found",
+            )
+        ]
+    )
+    downloader = _downloader(source)
+
+    with (
+        patch.object(downloader, "_log_fetch_failure_diagnostics") as probe,
+        caplog.at_level("ERROR"),
+        pytest.raises(FileNotFoundError),
+    ):
+        await downloader.download(
+            source_uri="github://o/r/configs?ref=nope",
+            github_token="tok",
+            cache_path=tmp_path,
+        )
+
+    probe.assert_not_called()
+    assert "archive request returned 404" in caplog.text
+    assert "rate_limit_remaining=4999" in caplog.text
+    assert "Not Found" in caplog.text
+    assert "tok" not in caplog.text.replace("token_set", "")
+
+
+@pytest.mark.asyncio
+async def test_archive_404_diagnostic_is_suppressed_when_the_caller_opts_out(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = FakeTarballSource(
+        errors=[http_error(status_code=404, message="Not Found")]
+    )
+
+    with caplog.at_level("ERROR"), pytest.raises(FileNotFoundError):
+        await _downloader(source).download(
+            source_uri="github://o/r/configs?ref=nope",
+            github_token=None,
+            cache_path=tmp_path,
+            log_diagnostics_on_not_found=False,
+        )
+
+    assert "archive request returned 404" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("gitattributes", "expect_warning"),
+    [
+        ("docs/** export-ignore\n", True),
+        ("version.txt export-subst\n", True),
+        ("* text=auto\n*.png binary\n", False),
+        ("# export-ignore is described here\nnot-export-ignored text\n", False),
+    ],
+)
+async def test_export_attributes_in_the_archive_are_warned_about(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    gitattributes: str,
+    expect_warning: bool,
+) -> None:
+    archive = build_archive(
+        files={".gitattributes": gitattributes, "configs/model.json": "{}"}
+    )
+
+    with caplog.at_level("WARNING"):
+        result = await _downloader(FakeTarballSource(archive=archive)).download(
+            source_uri="github://o/r/configs?ref=main",
+            github_token=None,
+            cache_path=tmp_path,
+        )
+
+    assert result is not None
+    assert _tree(result) == {"model.json": "{}"}
+    assert ("export-ignore or export-subst" in caplog.text) is expect_warning
+    # Only the fact is logged, never the file's content.
+    assert "docs/**" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ConnectError("boom"),
+        httpx.ReadTimeout("slow"),
+        TarballTransportError("unreachable"),
+    ],
+)
+async def test_transport_failures_raise_the_typed_error_after_retries(
+    tmp_path: Path, error: Exception
+) -> None:
+    source = FakeTarballSource(errors=[error] * 3)
+
+    with pytest.raises(TarballTransportError) as excinfo:
+        await _downloader(source).download(
+            source_uri="github://o/r/configs?ref=main",
+            github_token=None,
+            cache_path=tmp_path,
+        )
+
+    assert isinstance(excinfo.value, ValueError)
+    assert len(source.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_not_a_transport_error(tmp_path: Path) -> None:
+    source = FakeTarballSource(
+        errors=[http_error(status_code=503, message="unavailable")] * 3
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        await _downloader(source).download(
+            source_uri="github://o/r/configs?ref=main",
+            github_token=None,
+            cache_path=tmp_path,
+        )
+
+    assert not isinstance(excinfo.value, TarballTransportError)
+
+
+def test_max_archive_bytes_configures_the_default_client(tmp_path: Path) -> None:
+    downloader = GithubDirectoryDownloader(max_archive_bytes=1234)
+
+    assert downloader._tarball_client._max_archive_bytes == 1234  # type: ignore[attr-defined]
+
+
+def test_max_archive_bytes_cannot_be_combined_with_a_custom_client() -> None:
+    with pytest.raises(ValueError, match="not both"):
+        GithubDirectoryDownloader(
+            tarball_client=FakeTarballSource(archive=b""), max_archive_bytes=10
+        )
