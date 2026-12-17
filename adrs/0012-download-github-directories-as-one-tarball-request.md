@@ -54,14 +54,23 @@ temporary file and extracts the same layout the per-file download produced:
 
 Error mapping: a 404 and a `source_path` missing from the archive both raise `FileNotFoundError` (not retried,
 diagnostic probe as before); any other HTTP error is retried and then raised as `ValueError` chained to the
-`httpx.HTTPStatusError` with the response attached; an oversized archive, an oversized extraction and a Git LFS
-pointer raise `PermanentDownloadError` (a `ValueError`) and are not retried.
+`httpx.HTTPStatusError` with the response attached; an oversized archive and an oversized extraction raise
+`PermanentDownloadError` (a `ValueError`) and are not retried. A Git LFS pointer is written as it is and logged as a
+warning, as the per-file download did, so one LFS file does not stop all config loading.
 
 ### Consequences
 
 * One REST call plus one codeload request per download instead of one per file and directory.
 * A download still transfers the whole repository, not only `source_path`. Acceptable for configuration
   repositories; revisit if a consumer points this at a large repository (the archive cap fails it loudly).
+* `git archive` applies `.gitattributes`: a repository that marks paths `export-ignore` loses those files, and
+  `export-subst` files are rewritten. The per-file download returned them unchanged. Configuration repositories do
+  not use these attributes today; revisit if one starts to.
+* The archive size cap (256 MiB) applies to the whole repository, and `GitHubDirectoryHelper` builds the
+  downloader with the default client, so a consumer cannot raise it. It fails loudly instead of filling a disk.
+  Make it configurable if a consumer reads a larger repository.
+* httpx logs every request URL at INFO, including the redirect to `codeload.github.com` whose query string carries a
+  live download token. The client installs a filter on the `httpx` logger that masks `token=` values.
 * The tarball client exists in two packages. A fix to one needs the same fix in the other.
 * The 15000 per hour limit is still shared and the number of downloads is unchanged. A TTL for repeated reads of
   the same path is a separate change (it needs its own ADR: size, TTL, eviction, and the plugin-approvals fetch

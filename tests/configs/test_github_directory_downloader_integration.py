@@ -666,7 +666,9 @@ class _FakeHttpxClient:
 
 def _not_found_source() -> FakeTarballSource:
     """GitHub answers 404 for a missing repo, a missing ref, or a private repo the token cannot see."""
-    return FakeTarballSource(errors=[http_error(404, message="Not Found")] * 3)
+    return FakeTarballSource(
+        errors=[http_error(status_code=404, message="Not Found")] * 3
+    )
 
 
 @pytest.mark.asyncio

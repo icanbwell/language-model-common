@@ -25,18 +25,18 @@ def build_archive(
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
         for name, content in files.items():
-            _add_file(archive, f"{root}/{name}", content)
+            _add_file(archive=archive, name=f"{root}/{name}", content=content)
         for name, target in (symlinks or {}).items():
             info = tarfile.TarInfo(f"{root}/{name}")
             info.type = tarfile.SYMTYPE
             info.linkname = target
             archive.addfile(info)
         for name, content in (raw_names or {}).items():
-            _add_file(archive, name, content)
+            _add_file(archive=archive, name=name, content=content)
     return buffer.getvalue()
 
 
-def _add_file(archive: tarfile.TarFile, name: str, content: bytes | str) -> None:
+def _add_file(*, archive: tarfile.TarFile, name: str, content: bytes | str) -> None:
     data = content.encode("utf-8") if isinstance(content, str) else content
     info = tarfile.TarInfo(name)
     info.size = len(data)
@@ -44,7 +44,7 @@ def _add_file(archive: tarfile.TarFile, name: str, content: bytes | str) -> None
 
 
 def http_error(
-    status_code: int, *, headers: Mapping[str, str] | None = None, message: str = ""
+    *, status_code: int, headers: Mapping[str, str] | None = None, message: str = ""
 ) -> httpx.HTTPStatusError:
     request = httpx.Request("GET", "https://api.github.com/repos/o/r/tarball/main")
     response = httpx.Response(

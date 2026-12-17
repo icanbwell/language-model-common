@@ -364,12 +364,12 @@ class GithubDirectoryDownloader:
         """
         # Unique per call: concurrent downloads of the same target in one process
         # (worker threads) or across pods sharing a volume must not share a directory.
-        target_dir.parent.mkdir(parents=True, exist_ok=True)
-        staging_dir = Path(
-            tempfile.mkdtemp(
-                dir=target_dir.parent, prefix=f"{target_dir.name}.staging."
-            )
+        # ``mkdir`` (not ``mkdtemp``) so the swapped-in cache directory keeps the permissions the
+        # per-file download gave it (umask-based), not owner-only.
+        staging_dir = target_dir.with_name(
+            f"{target_dir.name}.staging.{os.getpid()}.{uuid.uuid4().hex[:8]}"
         )
+        staging_dir.mkdir(parents=True, exist_ok=False)
         old_dir: Path | None = None
 
         try:
@@ -462,8 +462,7 @@ class GithubDirectoryDownloader:
         Raises:
             FileNotFoundError: *source_path* is not in the archive (as it was when the
                 per-file download listed a missing path).
-            PermanentDownloadError: The extracted content is too large or an entry is
-                a Git LFS pointer.
+            PermanentDownloadError: The extracted content is too large.
         """
         source_parts = tuple(part for part in source_path.split("/") if part)
         staging_root = staging_dir.resolve()
@@ -568,9 +567,11 @@ class GithubDirectoryDownloader:
                 and chunk.startswith(_LFS_POINTER_PREFIX)
             ):
                 # git archive keeps LFS pointers unless the repo enables "Include Git LFS objects in archives".
-                raise PermanentDownloadError(
-                    "The repository archive contains a Git LFS pointer instead of file content; "
-                    "enable 'Include Git LFS objects in archives' for the repository"
+                # The per-file download wrote the pointer as it is, so one LFS file must not fail the whole
+                # download; the pointer is kept and the file is reported.
+                logger.warning(
+                    "A downloaded file is a Git LFS pointer, not its content; "
+                    "enable 'Include Git LFS objects in archives' for the repository to get the content"
                 )
             copied += len(chunk)
             if copied > remaining:

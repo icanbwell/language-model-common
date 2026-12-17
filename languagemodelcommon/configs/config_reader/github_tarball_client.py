@@ -10,19 +10,52 @@ The fsspec GitHub filesystem the downloader used before made one ``git/trees`` c
 
 Every request has a timeout and the archive size is capped. The token is sent only in the ``Authorization`` header of
 the first request: httpx drops it when the redirect leaves ``api.github.com``. Nothing from a response body or the
-token is logged. A refusal raises ``httpx.HTTPStatusError`` with the response attached (body read, so the rate limit
+token is logged; httpx's own INFO request log is filtered so the ``token=`` of the redirect URL is masked. A refusal raises ``httpx.HTTPStatusError`` with the response attached (body read, so the rate limit
 headers and GitHub's ``message`` are available to callers that walk the exception chain).
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from urllib.parse import quote
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+_CODELOAD_TOKEN_PATTERN = re.compile(r"([?&]token=)[^&\s\"]+")
+
+
+class _RedactUrlTokenFilter(logging.Filter):
+    """Masks the short-lived ``token=`` query parameter in records logged by ``httpx``.
+
+    httpx logs every request URL at INFO, including the redirect target on ``codeload.github.com``, whose
+    query string carries a live download token.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._redact(arg) for arg in record.args)
+        return True
+
+    @staticmethod
+    def _redact(value: object) -> object:
+        if isinstance(value, (str, httpx.URL)):
+            text = str(value)
+            if "token=" in text:
+                return _CODELOAD_TOKEN_PATTERN.sub(r"\1[redacted]", text)
+        return value
+
+
+def _install_url_token_redaction() -> None:
+    httpx_logger = logging.getLogger("httpx")
+    if not any(isinstance(f, _RedactUrlTokenFilter) for f in httpx_logger.filters):
+        httpx_logger.addFilter(_RedactUrlTokenFilter())
+
+
+_install_url_token_redaction()
 
 _DEFAULT_API_BASE = "https://api.github.com"
 _API_VERSION = "2022-11-28"

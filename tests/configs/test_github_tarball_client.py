@@ -120,6 +120,30 @@ def test_refusal_carries_the_response_headers_but_not_the_redirect_token(
     assert "Bearer" not in str(raised.value)
 
 
+def test_redirect_token_is_masked_in_httpx_request_logs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """httpx logs every request URL at INFO, including the codeload redirect with its live token."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.github.com":
+            return httpx.Response(302, headers={"location": CODELOAD_URL})
+        return httpx.Response(200, content=b"x")
+
+    with caplog.at_level("INFO", logger="httpx"):
+        _client(httpx.MockTransport(handler)).download(
+            owner="o",
+            repository="r",
+            ref="main",
+            github_token="tok",
+            destination=tmp_path / "a",
+        )
+
+    assert "codeload.github.com" in caplog.text
+    assert "short-lived-secret" not in caplog.text
+    assert "token=[redacted]" in caplog.text
+
+
 def test_archive_larger_than_the_cap_is_a_permanent_failure(tmp_path: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"x" * 100)

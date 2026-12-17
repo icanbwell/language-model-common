@@ -173,7 +173,9 @@ async def test_missing_source_path_in_archive_is_file_not_found_and_not_retried(
 
 @pytest.mark.asyncio
 async def test_http_404_is_file_not_found_and_not_retried(tmp_path: Path) -> None:
-    source = FakeTarballSource(errors=[http_error(404, message="Not Found")])
+    source = FakeTarballSource(
+        errors=[http_error(status_code=404, message="Not Found")]
+    )
 
     with pytest.raises(FileNotFoundError):
         await _downloader(source).download(
@@ -192,7 +194,7 @@ async def test_rate_limit_is_retried_then_raised_with_the_response_on_the_chain(
 ) -> None:
     """Callers read the status and X-RateLimit-* headers by walking the exception chain."""
     limited = http_error(
-        403,
+        status_code=403,
         headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1790000000"},
         message="API rate limit exceeded",
     )
@@ -220,7 +222,7 @@ async def test_transient_server_error_is_retried_and_then_succeeds(
 ) -> None:
     source = FakeTarballSource(
         archive=build_archive(files={"configs/a.json": "{}"}),
-        errors=[http_error(502)],
+        errors=[http_error(status_code=502)],
     )
 
     result = await _downloader(source).download(
@@ -242,17 +244,8 @@ async def test_transient_server_error_is_retried_and_then_succeeds(
             {"configs/big.bin": b"v" * 64},
             "larger than the allowed size",
         ),
-        (
-            {
-                "configs/pointer": (
-                    "version https://git-lfs.github.com/spec/v1\n"
-                    "oid sha256:abc\nsize 10\n"
-                )
-            },
-            "Git LFS pointer",
-        ),
     ],
-    ids=["oversized-extraction", "lfs-pointer"],
+    ids=["oversized-extraction"],
 )
 async def test_permanent_failures_are_not_retried(
     tmp_path: Path, archive_files: dict[str, bytes | str], message: str
@@ -272,6 +265,43 @@ async def test_permanent_failures_are_not_retried(
 
 
 @pytest.mark.asyncio
+async def test_git_lfs_pointer_is_kept_as_is_and_does_not_fail_the_download(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The per-file download wrote an LFS pointer as it was; one LFS file must not stop all config loading."""
+    pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 10\n"
+    archive = build_archive(
+        files={"configs/model.json": "{}", "configs/logo.png": pointer}
+    )
+
+    with caplog.at_level("WARNING"):
+        result = await _downloader(FakeTarballSource(archive=archive)).download(
+            source_uri="github://o/r/configs?ref=main",
+            github_token=None,
+            cache_path=tmp_path,
+        )
+
+    assert result is not None
+    assert _tree(result) == {"model.json": "{}", "logo.png": pointer}
+    assert "Git LFS pointer" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_cache_directory_is_not_owner_only(tmp_path: Path) -> None:
+    """A reader running under another UID must still be able to read the swapped-in cache directory."""
+    archive = build_archive(files={"configs/a.json": "{}"})
+
+    result = await _downloader(FakeTarballSource(archive=archive)).download(
+        source_uri="github://o/r/configs?ref=main",
+        github_token=None,
+        cache_path=tmp_path,
+    )
+
+    assert result is not None
+    assert result.parent.stat().st_mode & 0o077 != 0
+
+
+@pytest.mark.asyncio
 async def test_failed_download_keeps_the_previous_cache_and_leaves_no_staging(
     tmp_path: Path,
 ) -> None:
@@ -283,7 +313,7 @@ async def test_failed_download_keeps_the_previous_cache_and_leaves_no_staging(
     )
     assert first is not None
 
-    failing = FakeTarballSource(errors=[http_error(403)] * 3)
+    failing = FakeTarballSource(errors=[http_error(status_code=403)] * 3)
     with pytest.raises(ValueError):
         await _downloader(failing).download(
             source_uri="github://o/r/configs?ref=main",
