@@ -2,21 +2,13 @@ import json
 import logging
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, patch, MagicMock
-
-from languagemodelcommon.configs.config_reader.github_directory_downloader import (
-    GithubDirectoryDownloader,
-)
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from languagemodelcommon.configs.config_reader.config_reader import ConfigReader
-from languagemodelcommon.utilities.environment.language_model_common_environment_variables import (
-    LanguageModelCommonEnvironmentVariables,
-)
-from languagemodelcommon.configs.schemas.mcp_json_schema import (
-    McpJsonConfig,
-    McpServerEntry,
+from languagemodelcommon.configs.config_reader.github_directory_downloader import (
+    GithubDirectoryDownloader,
 )
 from languagemodelcommon.configs.config_reader.github_directory_helper import (
     GitHubDirectoryHelper,
@@ -26,6 +18,18 @@ from languagemodelcommon.configs.prompt_library.prompt_library_environment_varia
 )
 from languagemodelcommon.configs.prompt_library.prompt_library_manager import (
     PromptLibraryManager,
+)
+from languagemodelcommon.configs.schemas.mcp_json_schema import (
+    McpJsonConfig,
+    McpServerEntry,
+)
+from languagemodelcommon.utilities.environment.language_model_common_environment_variables import (
+    LanguageModelCommonEnvironmentVariables,
+)
+from tests.configs.github_tarball_support import (
+    FakeTarballSource,
+    build_archive,
+    http_error,
 )
 
 
@@ -206,7 +210,7 @@ async def test_read_models_from_github_uri(tmp_path: Path, monkeypatch: Any) -> 
 async def test_read_models_from_https_github_url(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """ConfigReader converts https://github.com/ URLs and downloads via fsspec."""
+    """ConfigReader converts https://github.com/ URLs and downloads them."""
     local_dir = tmp_path / "downloaded"
     local_dir.mkdir()
     _write_json(
@@ -294,7 +298,7 @@ async def test_github_uri_resolves_mcp_via_fetcher(
 async def test_read_model_configs_async_with_github_uri(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """End-to-end: MODELS_OFFICIAL_PATH=github:// goes through fsspec downloader."""
+    """End-to-end: MODELS_OFFICIAL_PATH=github:// goes through the tarball downloader."""
     local_dir = tmp_path / "downloaded"
     local_dir.mkdir()
     _write_json(
@@ -355,7 +359,7 @@ def test_join_path_works_without_query_params() -> None:
 
 
 def test_resolve_content_dir_descends_into_last_component(tmp_path: Path) -> None:
-    """When fsspec creates a subdirectory matching the last path component, return it."""
+    """When the extraction keeps the last path component as a subdirectory, return it."""
     target_dir = tmp_path / "cache-abc123"
     target_dir.mkdir()
     content_subdir = target_dir / "prompts"
@@ -581,95 +585,37 @@ async def test_download_cached_returns_content_subdir(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_skips_fsspec_instance_cache_for_unpinned_ref(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("source_uri", "token", "expected_ref"),
+    [
+        ("github://my-org/private-repo/configs", None, None),
+        ("github://my-org/private-repo/configs?ref=main", "token-value", "main"),
+    ],
+    ids=["unpinned-ref-no-token", "pinned-ref-with-token"],
+)
+async def test_download_makes_one_tarball_request_with_ref_and_token(
+    tmp_path: Path, source_uri: str, token: str | None, expected_ref: str | None
 ) -> None:
-    """Regression test: an unpinned ref must not reuse a stale cached
-    GithubFileSystem/DirCache across calls, or new commits on the default
-    branch would never be picked up until the process restarts."""
-    cache_path = tmp_path / "cache"
+    """One download is one tarball request; an unpinned ref sends no ref so the default
+    branch is resolved by GitHub on every call (new commits are picked up)."""
+    source = FakeTarballSource(
+        archive=build_archive(files={"configs/model.json": "{}"})
+    )
 
-    captured_storage_options: dict[str, object] = {}
+    result = await GithubDirectoryDownloader(tarball_client=source).download(
+        source_uri=source_uri, github_token=token, cache_path=tmp_path / "cache"
+    )
 
-    class _FakeGithubFilesystem:
-        def get(
-            self, remote_path: str, local_path: str, recursive: bool = False
-        ) -> None:
-            del remote_path, recursive
-            Path(local_path).mkdir(parents=True, exist_ok=True)
-
-        def ls(self, path: str, detail: bool = False) -> list[str]:
-            del path, detail
-            return []
-
-    def _fake_filesystem(
-        protocol: str, **storage_options: object
-    ) -> _FakeGithubFilesystem:
-        assert protocol == "github"
-        captured_storage_options.update(storage_options)
-        return _FakeGithubFilesystem()
-
-    with patch(
-        "languagemodelcommon.configs.config_reader.github_directory_downloader.fsspec.filesystem",
-        side_effect=_fake_filesystem,
-    ):
-        downloader = GithubDirectoryDownloader()
-        await downloader.download(
-            source_uri="github://my-org/private-repo/configs",
-            github_token=None,
-            cache_path=cache_path,
-        )
-
-    assert "sha" not in captured_storage_options
-    assert captured_storage_options["skip_instance_cache"] is True
-
-
-@pytest.mark.asyncio
-async def test_fetch_passes_skip_instance_cache_for_pinned_ref(
-    tmp_path: Path,
-) -> None:
-    """A pinned '?ref=' must still pass skip_instance_cache alongside sha."""
-    cache_path = tmp_path / "cache"
-
-    captured_storage_options: dict[str, object] = {}
-
-    class _FakeGithubFilesystem:
-        def get(
-            self, remote_path: str, local_path: str, recursive: bool = False
-        ) -> None:
-            del remote_path, recursive
-            Path(local_path).mkdir(parents=True, exist_ok=True)
-
-        def ls(self, path: str, detail: bool = False) -> list[str]:
-            del path, detail
-            return []
-
-    def _fake_filesystem(
-        protocol: str, **storage_options: object
-    ) -> _FakeGithubFilesystem:
-        assert protocol == "github"
-        captured_storage_options.update(storage_options)
-        return _FakeGithubFilesystem()
-
-    with patch(
-        "languagemodelcommon.configs.config_reader.github_directory_downloader.fsspec.filesystem",
-        side_effect=_fake_filesystem,
-    ):
-        downloader = GithubDirectoryDownloader()
-        await downloader.download(
-            source_uri="github://my-org/private-repo/configs?ref=main",
-            github_token="token-value",
-            cache_path=cache_path,
-        )
-
-    assert captured_storage_options == {
-        "org": "my-org",
-        "repo": "private-repo",
-        "sha": "main",
-        "username": "x-access-token",
-        "token": "token-value",
-        "skip_instance_cache": True,
-    }
+    assert source.calls == [
+        {
+            "owner": "my-org",
+            "repository": "private-repo",
+            "ref": expected_ref,
+            "github_token": token,
+        }
+    ]
+    assert result is not None
+    assert (result / "model.json").read_text() == "{}"
 
 
 class _FakeGithubContentsResponse:
@@ -718,43 +664,27 @@ class _FakeHttpxClient:
         )
 
 
-class _FakeGithubFilesystemNotFound:
-    """Fails exactly like fsspec's GithubFileSystem on a 404 -- both on
-    construction (root ls("")) and on fetching a specific subpath."""
-
-    def get(self, remote_path: str, local_path: str, recursive: bool = False) -> None:
-        raise FileNotFoundError(remote_path)
-
-    def ls(self, path: str, detail: bool = False) -> list[str]:
-        raise FileNotFoundError(path)
-
-
-def _fake_filesystem_not_found(protocol: str, **storage_options: object) -> Any:
-    assert protocol == "github"
-    return _FakeGithubFilesystemNotFound()
+def _not_found_source() -> FakeTarballSource:
+    """GitHub answers 404 for a missing repo, a missing ref, or a private repo the token cannot see."""
+    return FakeTarballSource(
+        errors=[http_error(status_code=404, message="Not Found")] * 3
+    )
 
 
 @pytest.mark.asyncio
 async def test_file_not_found_logs_diagnostic_probe(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """BAI-941: a bare FileNotFoundError from fsspec is ambiguous -- GitHub
-    returns the same 404 for a missing ref/subpath and for a private repo the
-    caller's credentials can't see. On that failure we must re-probe the
-    actual source_path (not just the repo root, which fsspec's own
-    construction-time check already covers) outside fsspec and log what
-    GitHub actually said, since fsspec discards the real response before
-    raising."""
+    """BAI-941: a bare FileNotFoundError is ambiguous -- GitHub returns the same
+    404 for a missing ref/subpath and for a private repo the caller's
+    credentials can't see. On that failure we must re-probe the actual
+    source_path (not just the repo root) and log what GitHub actually said."""
     cache_path = tmp_path / "cache"
     _FakeHttpxClient.call_count = 0
 
-    downloader = GithubDirectoryDownloader()
+    downloader = GithubDirectoryDownloader(tarball_client=_not_found_source())
 
     with (
-        patch(
-            "languagemodelcommon.configs.config_reader.github_directory_downloader.fsspec.filesystem",
-            side_effect=_fake_filesystem_not_found,
-        ),
         patch(
             "languagemodelcommon.configs.config_reader.github_directory_downloader.httpx.Client",
             _FakeHttpxClient,
@@ -790,19 +720,15 @@ async def test_file_not_found_probe_omits_ref_for_unpinned_branch(
     """An unpinned ref (no branch/tag in the URI) has no fixed sha to probe
     with. GitHub's git/trees API does not accept "HEAD" as a ref, so the
     probe must omit ?ref= entirely and let GitHub resolve the default
-    branch -- exactly what fsspec itself does when sha is None -- rather than
+    branch rather than
     guessing a placeholder that would 404 for an unrelated reason and produce
     a misleading diagnosis."""
     cache_path = tmp_path / "cache"
     _FakeHttpxClient.call_count = 0
 
-    downloader = GithubDirectoryDownloader()
+    downloader = GithubDirectoryDownloader(tarball_client=_not_found_source())
 
     with (
-        patch(
-            "languagemodelcommon.configs.config_reader.github_directory_downloader.fsspec.filesystem",
-            side_effect=_fake_filesystem_not_found,
-        ),
         patch(
             "languagemodelcommon.configs.config_reader.github_directory_downloader.httpx.Client",
             _FakeHttpxClient,
@@ -831,13 +757,9 @@ async def test_file_not_found_probe_is_throttled_per_path(
     cache_path = tmp_path / "cache"
     _FakeHttpxClient.call_count = 0
 
-    downloader = GithubDirectoryDownloader()
+    downloader = GithubDirectoryDownloader(tarball_client=_not_found_source())
 
     with (
-        patch(
-            "languagemodelcommon.configs.config_reader.github_directory_downloader.fsspec.filesystem",
-            side_effect=_fake_filesystem_not_found,
-        ),
         patch(
             "languagemodelcommon.configs.config_reader.github_directory_downloader.httpx.Client",
             _FakeHttpxClient,
@@ -867,13 +789,9 @@ async def test_file_not_found_diagnostic_probe_survives_its_own_failure(
     def _raise_probe_error(*args: object, **kwargs: object) -> None:
         raise RuntimeError("probe network blip")
 
-    downloader = GithubDirectoryDownloader()
+    downloader = GithubDirectoryDownloader(tarball_client=_not_found_source())
 
     with (
-        patch(
-            "languagemodelcommon.configs.config_reader.github_directory_downloader.fsspec.filesystem",
-            side_effect=_fake_filesystem_not_found,
-        ),
         patch(
             "languagemodelcommon.configs.config_reader.github_directory_downloader.httpx.Client",
             side_effect=_raise_probe_error,
@@ -902,13 +820,9 @@ async def test_file_not_found_probe_suppressed_when_caller_opts_out(
     cache_path = tmp_path / "cache"
     _FakeHttpxClient.call_count = 0
 
-    downloader = GithubDirectoryDownloader()
+    downloader = GithubDirectoryDownloader(tarball_client=_not_found_source())
 
     with (
-        patch(
-            "languagemodelcommon.configs.config_reader.github_directory_downloader.fsspec.filesystem",
-            side_effect=_fake_filesystem_not_found,
-        ),
         patch(
             "languagemodelcommon.configs.config_reader.github_directory_downloader.httpx.Client",
             _FakeHttpxClient,
