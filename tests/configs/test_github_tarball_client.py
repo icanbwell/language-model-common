@@ -247,7 +247,7 @@ def test_a_transport_error_without_a_request_reports_an_unknown_host(
     tmp_path: Path,
 ) -> None:
     class _NoRequestClient(GithubTarballClient):
-        def _download(self, **_: object) -> int:  # type: ignore[override]
+        def _download(self, **_: object) -> int:
             raise httpx.ConnectError("boom")
 
     with pytest.raises(TarballTransportError, match="host=unknown"):
