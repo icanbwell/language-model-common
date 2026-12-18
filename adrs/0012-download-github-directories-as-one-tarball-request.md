@@ -92,7 +92,7 @@ download hard to see or tell apart. All changes are additive and keep the defaul
   stays 256 MiB. This resolves the "a consumer cannot raise it" note above.
 * **`export-ignore` / `export-subst`.** A `.gitattributes` in the archive that uses either logs a WARNING (the fact
   only, never the file's content), because `git archive` then drops or rewrites files without an error.
-* **Redirect token.** `redact_codeload_url_token()` is public so a caller can mask the `token=` value in other sinks
+* **Redirect token.** `redact_codeload_url_token(url=...)` is public so a caller can mask the `token=` value in other sinks
   that record request URLs (for example an OpenTelemetry httpx hook). The library still wires only the stdlib
   `httpx` logger itself.
 * **404 diagnostics.** A 404 on the archive request logs GitHub's own answer (message, rate limit headers) and makes

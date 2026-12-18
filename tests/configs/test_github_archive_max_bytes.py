@@ -68,3 +68,25 @@ async def test_the_helper_gives_the_configured_cap_to_the_downloader(
         )
 
     downloader_class.assert_called_once_with(max_archive_bytes=expected)
+
+
+@pytest.mark.asyncio
+async def test_an_invalid_cap_is_logged_at_error_naming_the_variable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("GITHUB_CONFIG_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("GITHUB_ARCHIVE_MAX_BYTES", "256MB")
+    helper = GitHubDirectoryHelper(
+        environment_variables=LanguageModelCommonEnvironmentVariables()
+    )
+
+    with caplog.at_level("ERROR"), pytest.raises(ValueError) as exc_info:
+        await helper._download_once(
+            github_uri="github://o/r/configs?ref=main",
+            log_diagnostics_on_not_found=True,
+            raise_on_lock_held=False,
+        )
+
+    assert "GITHUB_ARCHIVE_MAX_BYTES" in caplog.text, str(exc_info.value)

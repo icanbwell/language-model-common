@@ -45,11 +45,11 @@ class _RedactUrlTokenFilter(logging.Filter):
         if isinstance(value, (str, httpx.URL)):
             text = str(value)
             if "token=" in text:
-                return redact_codeload_url_token(text)
+                return redact_codeload_url_token(url=text)
         return value
 
 
-def redact_codeload_url_token(url: str | httpx.URL) -> str:
+def redact_codeload_url_token(*, url: str | httpx.URL) -> str:
     """Return *url* with the short-lived ``token=`` query value of a codeload redirect masked.
 
     The library masks it in the stdlib ``httpx`` logger only. Other sinks that record request URLs (for example an
@@ -152,10 +152,22 @@ class GithubTarballClient:
                 destination=destination,
             )
         except httpx.TransportError as exc:
-            # Type name only: an httpx message can carry the request URL, whose redirect form holds a token.
+            # The host tells an api.github.com failure from a codeload one. The message is passed through the
+            # token redaction because an httpx message can carry the redirect URL, whose query holds a token.
+            host = self._request_host(exc)
+            detail = redact_codeload_url_token(url=str(exc)) or "(no message)"
             raise TarballTransportError(
-                f"Request for the {owner}/{repository} archive failed before a response: {type(exc).__name__}"
+                f"Request for the {owner}/{repository} archive failed before a response: "
+                f"{type(exc).__name__} host={host}: {detail}"
             ) from exc
+
+    @staticmethod
+    def _request_host(exc: httpx.TransportError) -> str:
+        try:
+            return exc.request.url.host
+        except RuntimeError:
+            # httpx raises RuntimeError when the exception was created without a request.
+            return "unknown"
 
     def _download(
         self,

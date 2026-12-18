@@ -40,7 +40,8 @@ _LFS_POINTER_MAX_BYTES = 1024
 _GITATTRIBUTES_NAME = ".gitattributes"
 _GITATTRIBUTES_MAX_BYTES = 1024 * 1024
 # git archive leaves out ``export-ignore`` paths and rewrites ``export-subst`` files; either changes what we deliver.
-_EXPORT_ATTRIBUTE_PATTERN = re.compile(rb"(?<![\w-])export-(?:ignore|subst)(?![\w-])")
+# An attribute sits after the path pattern, set (not ``-export-ignore`` or ``!export-ignore``) and as a whole word.
+_EXPORT_ATTRIBUTE_PATTERN = re.compile(rb"\s(?:export-ignore|export-subst)(?=\s|=|$)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,6 +386,41 @@ class GithubDirectoryDownloader:
             body_message,
         )
 
+    def _download_archive(
+        self,
+        *,
+        git_location: GitLocation,
+        source_path: str,
+        github_token: str | None,
+        archive_path: Path,
+        log_diagnostics_on_not_found: bool,
+    ) -> None:
+        """Fetch the repository archive to *archive_path*, mapping an HTTP 404 to ``_ArchiveNotFoundError``."""
+        try:
+            self._tarball_client.download(
+                owner=git_location.owner,
+                repository=git_location.repository,
+                ref=git_location.branch,
+                github_token=github_token,
+                destination=archive_path,
+            )
+        except httpx.HTTPStatusError as http_exc:
+            if http_exc.response.status_code != 404:
+                raise
+            # Missing repo, ref or (for a private repo) visibility: the same contract the per-file
+            # download had, so callers that expect an absent override directory keep treating it as benign.
+            if log_diagnostics_on_not_found:
+                self._log_archive_not_found(
+                    response=http_exc.response,
+                    git_location=git_location,
+                    source_path=source_path,
+                    github_token=github_token,
+                )
+            raise _ArchiveNotFoundError(
+                f"github://{git_location.owner}/{git_location.repository}/{source_path} "
+                "not found (HTTP 404)"
+            ) from http_exc
+
     @staticmethod
     def _log_archive_not_found(
         *,
@@ -448,32 +484,13 @@ class GithubDirectoryDownloader:
                     dir=target_dir.parent, prefix=f"{target_dir.name}.archive."
                 ) as scratch:
                     archive_path = Path(scratch) / "repository.tar.gz"
-                    try:
-                        self._tarball_client.download(
-                            owner=git_location.owner,
-                            repository=git_location.repository,
-                            ref=git_location.branch,
-                            github_token=github_token,
-                            destination=archive_path,
-                        )
-                    except httpx.HTTPStatusError as http_exc:
-                        if http_exc.response.status_code == 404:
-                            # Missing repo, ref or (for a private repo) visibility: the same
-                            # contract the per-file download had, so callers that expect an
-                            # absent override directory keep treating it as benign.
-                            if log_diagnostics_on_not_found:
-                                self._log_archive_not_found(
-                                    response=http_exc.response,
-                                    git_location=git_location,
-                                    source_path=source_path,
-                                    github_token=github_token,
-                                )
-                            raise _ArchiveNotFoundError(
-                                f"github://{git_location.owner}/"
-                                f"{git_location.repository}/{source_path} "
-                                "not found (HTTP 404)"
-                            ) from http_exc
-                        raise
+                    self._download_archive(
+                        git_location=git_location,
+                        source_path=source_path,
+                        github_token=github_token,
+                        archive_path=archive_path,
+                        log_diagnostics_on_not_found=log_diagnostics_on_not_found,
+                    )
                     self._extract_source_path(
                         archive_path=archive_path,
                         source_path=source_path,

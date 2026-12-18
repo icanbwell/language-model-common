@@ -489,6 +489,8 @@ async def test_archive_404_diagnostic_is_suppressed_when_the_caller_opts_out(
         ("version.txt export-subst\n", True),
         ("* text=auto\n*.png binary\n", False),
         ("# export-ignore is described here\nnot-export-ignored text\n", False),
+        ("docs/export-ignore.md text\n", False),
+        ("tests/** !export-ignore\ntests/** -export-ignore\n", False),
     ],
 )
 async def test_export_attributes_in_the_archive_are_warned_about(

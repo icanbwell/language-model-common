@@ -101,6 +101,7 @@ config_reader = container.resolve(ConfigReader)
 |---|---|---|
 | `GITHUB_CONFIG_REPO_URL` | GitHub zipball API URL for config repo | — |
 | `GITHUB_TOKEN` | GitHub token for authenticated requests | — |
+| `GITHUB_ARCHIVE_MAX_BYTES` | Largest GitHub repository archive a `github://` download accepts, in bytes (positive integer). Extraction has its own 512 MiB limit, so values above that only move the failure | `268435456` (256 MiB) |
 | `GITHUB_CACHE_FOLDER` | Local cache directory for GitHub configs | `/tmp/github_config_cache` |
 | `CONFIG_CACHE_TIMEOUT_SECONDS` | Config refresh interval (seconds) | `120` |
 | `GITHUB_TIMEOUT` | HTTP timeout for GitHub requests (seconds) | `300` |
