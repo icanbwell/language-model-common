@@ -45,8 +45,17 @@ class _RedactUrlTokenFilter(logging.Filter):
         if isinstance(value, (str, httpx.URL)):
             text = str(value)
             if "token=" in text:
-                return _CODELOAD_TOKEN_PATTERN.sub(r"\1[redacted]", text)
+                return redact_codeload_url_token(url=text)
         return value
+
+
+def redact_codeload_url_token(*, url: str | httpx.URL) -> str:
+    """Return *url* with the short-lived ``token=`` query value of a codeload redirect masked.
+
+    The library masks it in the stdlib ``httpx`` logger only. Other sinks that record request URLs (for example an
+    OpenTelemetry httpx instrumentation ``request_hook`` or span processor) can call this to do the same.
+    """
+    return _CODELOAD_TOKEN_PATTERN.sub(r"\1[redacted]", str(url))
 
 
 def _install_url_token_redaction() -> None:
@@ -59,10 +68,21 @@ _DEFAULT_API_BASE = "https://api.github.com"
 _API_VERSION = "2022-11-28"
 _CHUNK_SIZE_BYTES = 1024 * 256
 _MEBIBYTE = 1024 * 1024
+# An archive above this fraction of the cap is logged at WARNING, so growth is seen before the cap trips.
+_ARCHIVE_SIZE_WARNING_FRACTION = 0.5
 
 
 class PermanentDownloadError(ValueError):
     """A download failure a retry cannot fix (an invalid ref, an oversized archive, a path that is not in the repo)."""
+
+
+class TarballTransportError(ValueError):
+    """The request failed before GitHub answered (DNS, connect, timeout, reset).
+
+    A ``ValueError`` so existing ``except ValueError`` handlers keep working. It lets a caller tell an unreachable
+    GitHub (or codeload) from a bad path or ref and choose fail-open or fail-closed on purpose. The cause is on
+    ``__cause__``.
+    """
 
 
 class GithubTarballClient:
@@ -121,8 +141,43 @@ class GithubTarballClient:
         Raises:
             PermanentDownloadError: *ref* has a dot segment, or the archive is larger than the cap.
             httpx.HTTPStatusError: GitHub refused the request (rate limit, permission, missing repo or ref).
-            httpx.HTTPError: The request failed before a response (timeout, DNS, connection).
+            TarballTransportError: The request failed before a response (timeout, DNS, connection).
         """
+        try:
+            return self._download(
+                owner=owner,
+                repository=repository,
+                ref=ref,
+                github_token=github_token,
+                destination=destination,
+            )
+        except httpx.TransportError as exc:
+            # The host tells an api.github.com failure from a codeload one. The message is passed through the
+            # token redaction because an httpx message can carry the redirect URL, whose query holds a token.
+            host = self._request_host(exc)
+            detail = redact_codeload_url_token(url=str(exc)) or "(no message)"
+            raise TarballTransportError(
+                f"Request for the {owner}/{repository} archive failed before a response: "
+                f"{type(exc).__name__} host={host}: {detail}"
+            ) from exc
+
+    @staticmethod
+    def _request_host(exc: httpx.TransportError) -> str:
+        try:
+            return exc.request.url.host
+        except RuntimeError:
+            # httpx raises RuntimeError when the exception was created without a request.
+            return "unknown"
+
+    def _download(
+        self,
+        *,
+        owner: str,
+        repository: str,
+        ref: str | None,
+        github_token: str | None,
+        destination: Path,
+    ) -> int:
         url = self._tarball_url(owner=owner, repository=repository, ref=ref)
         headers = {
             "X-GitHub-Api-Version": _API_VERSION,
@@ -163,6 +218,16 @@ class GithubTarballClient:
             repository,
             written,
         )
+        if written > self._max_archive_bytes * _ARCHIVE_SIZE_WARNING_FRACTION:
+            logger.warning(
+                "The %s/%s archive is %d bytes, over %d%% of the %d byte cap; "
+                "a larger archive fails every download",
+                owner,
+                repository,
+                written,
+                int(_ARCHIVE_SIZE_WARNING_FRACTION * 100),
+                self._max_archive_bytes,
+            )
         return written
 
     def _tarball_url(self, *, owner: str, repository: str, ref: str | None) -> str:

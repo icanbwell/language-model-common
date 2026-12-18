@@ -235,7 +235,18 @@ class GitHubDirectoryHelper:
         cache_dir.mkdir(parents=True, exist_ok=True)
         github_token = await self._resolve_github_token()
 
-        downloader = GithubDirectoryDownloader()
+        try:
+            max_archive_bytes = (
+                env.github_archive_max_bytes if env is not None else None
+            )
+        except ValueError:
+            # The caller treats a ValueError as a failed override load (one WARNING, stale cache kept), which
+            # reads like a GitHub outage. Name the misconfigured variable at ERROR so it can be alerted on.
+            logger.error(
+                "Invalid GITHUB_ARCHIVE_MAX_BYTES: it must be a positive integer; github:// downloads are failing"
+            )
+            raise
+        downloader = GithubDirectoryDownloader(max_archive_bytes=max_archive_bytes)
         return await downloader.download(
             source_uri=github_uri,
             github_token=github_token,

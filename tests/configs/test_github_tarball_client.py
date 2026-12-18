@@ -9,6 +9,8 @@ import pytest
 from languagemodelcommon.configs.config_reader.github_tarball_client import (
     GithubTarballClient,
     PermanentDownloadError,
+    TarballTransportError,
+    redact_codeload_url_token,
 )
 
 CODELOAD_URL = (
@@ -161,3 +163,98 @@ def test_archive_larger_than_the_cap_is_a_permanent_failure(tmp_path: Path) -> N
 def test_a_cap_below_one_byte_is_rejected() -> None:
     with pytest.raises(ValueError, match="at least 1"):
         GithubTarballClient(max_archive_bytes=0)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://codeload.github.com/o/r/legacy.tar.gz/main?token=short-lived-secret",
+            "https://codeload.github.com/o/r/legacy.tar.gz/main?token=[redacted]",
+        ),
+        (
+            "https://codeload.github.com/o/r/legacy.tar.gz/main?a=1&token=abc&b=2",
+            "https://codeload.github.com/o/r/legacy.tar.gz/main?a=1&token=[redacted]&b=2",
+        ),
+        (
+            httpx.URL("https://codeload.github.com/o/r/x?token=abc"),
+            "https://codeload.github.com/o/r/x?token=[redacted]",
+        ),
+        (
+            "https://api.github.com/repos/o/r/tarball/main",
+            "https://api.github.com/repos/o/r/tarball/main",
+        ),
+    ],
+)
+def test_redact_codeload_url_token_masks_only_the_token(
+    url: str | httpx.URL, expected: str
+) -> None:
+    assert redact_codeload_url_token(url=url) == expected
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.ConnectError("boom"), httpx.ReadTimeout("slow")]
+)
+def test_a_failure_before_a_response_raises_the_typed_transport_error(
+    tmp_path: Path, error: httpx.TransportError
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    with pytest.raises(TarballTransportError) as excinfo:
+        _client(httpx.MockTransport(handler)).download(
+            owner="o",
+            repository="r",
+            ref="main",
+            github_token="tok",
+            destination=tmp_path / "repository.tar.gz",
+        )
+
+    assert isinstance(excinfo.value, ValueError)
+    assert excinfo.value.__cause__ is error
+    assert type(error).__name__ in str(excinfo.value)
+    assert "host=api.github.com" in str(excinfo.value)
+    assert "tok" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("archive_size", "cap", "expect_warning"),
+    [(60, 100, True), (50, 100, False), (10, 100, False)],
+)
+def test_an_archive_over_half_the_cap_is_warned_about(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    archive_size: int,
+    cap: int,
+    expect_warning: bool,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"x" * archive_size)
+
+    with caplog.at_level("WARNING"):
+        _client(httpx.MockTransport(handler), max_archive_bytes=cap).download(
+            owner="o",
+            repository="r",
+            ref=None,
+            github_token=None,
+            destination=tmp_path / "repository.tar.gz",
+        )
+
+    assert ("over 50% of the" in caplog.text) is expect_warning
+
+
+def test_a_transport_error_without_a_request_reports_an_unknown_host(
+    tmp_path: Path,
+) -> None:
+    class _NoRequestClient(GithubTarballClient):
+        def _download(self, **_: object) -> int:
+            raise httpx.ConnectError("boom")
+
+    with pytest.raises(TarballTransportError, match="host=unknown"):
+        _NoRequestClient().download(
+            owner="o",
+            repository="r",
+            ref="main",
+            github_token=None,
+            destination=tmp_path / "repository.tar.gz",
+        )

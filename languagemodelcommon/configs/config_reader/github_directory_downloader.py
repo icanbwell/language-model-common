@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import posixpath
+import re
 import shutil
 import tarfile
 import tempfile
@@ -21,6 +22,7 @@ from oidcauthlib.cache_gate.advisory_lock import AdvisoryLock
 from languagemodelcommon.configs.config_reader.github_tarball_client import (
     GithubTarballClient,
     PermanentDownloadError,
+    TarballTransportError,
 )
 from languagemodelcommon.configs.config_reader.override_read_result import (
     DownloadLockHeldError,
@@ -35,6 +37,11 @@ _COPY_CHUNK_SIZE_BYTES = 1024 * 256
 _ROOT_SKIPPED_NAMES = frozenset({".git", ".github"})
 _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/"
 _LFS_POINTER_MAX_BYTES = 1024
+_GITATTRIBUTES_NAME = ".gitattributes"
+_GITATTRIBUTES_MAX_BYTES = 1024 * 1024
+# git archive leaves out ``export-ignore`` paths and rewrites ``export-subst`` files; either changes what we deliver.
+# An attribute sits after the path pattern, set (not ``-export-ignore`` or ``!export-ignore``) and as a whole word.
+_EXPORT_ATTRIBUTE_PATTERN = re.compile(rb"\s(?:export-ignore|export-subst)(?=\s|=|$)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +51,10 @@ class GitLocation:
     repository: str
     path: str
     branch: str | None
+
+
+class _ArchiveNotFoundError(FileNotFoundError):
+    """GitHub answered 404 for the archive request itself (missing repo or ref, or a private repo)."""
 
 
 class TarballSource(Protocol):
@@ -83,16 +94,32 @@ class GithubDirectoryDownloader:
     _MAX_EXTRACTED_BYTES = 512 * 1024 * 1024
     _MAX_SYMLINK_DEPTH = 5
 
-    def __init__(self, *, tarball_client: TarballSource | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        tarball_client: TarballSource | None = None,
+        max_archive_bytes: int | None = None,
+    ) -> None:
         """Create a downloader.
 
         Args:
             tarball_client: Source of repository tarballs. Defaults to ``GithubTarballClient``; tests inject a fake.
+            max_archive_bytes: Largest archive the default client accepts. ``None`` keeps the client default.
+                Not allowed together with *tarball_client*, which carries its own cap.
         """
+        if tarball_client is not None and max_archive_bytes is not None:
+            raise ValueError(
+                "Pass max_archive_bytes or tarball_client, not both: a custom client has its own cap"
+            )
         self._last_probed_at: dict[str, float] = {}
-        self._tarball_client: TarballSource = (
-            tarball_client if tarball_client is not None else GithubTarballClient()
-        )
+        if tarball_client is not None:
+            self._tarball_client: TarballSource = tarball_client
+        elif max_archive_bytes is not None:
+            self._tarball_client = GithubTarballClient(
+                max_archive_bytes=max_archive_bytes
+            )
+        else:
+            self._tarball_client = GithubTarballClient()
 
     async def download(
         self,
@@ -275,7 +302,13 @@ class GithubDirectoryDownloader:
             "GITHUB_TOKEN is set" if github_token else "GITHUB_TOKEN is NOT set"
         )
         exc_type = type(last_exc).__name__ if last_exc else "unknown"
-        raise ValueError(
+        # A transport failure keeps its type so a caller can tell an unreachable GitHub from a bad path.
+        failure_type = (
+            TarballTransportError
+            if isinstance(last_exc, TarballTransportError)
+            else ValueError
+        )
+        raise failure_type(
             f"Download failed after {self._MAX_RETRIES} attempts for {source_uri} "
             f"({token_status}): [{exc_type}] {last_exc}"
         ) from last_exc
@@ -353,6 +386,72 @@ class GithubDirectoryDownloader:
             body_message,
         )
 
+    def _download_archive(
+        self,
+        *,
+        git_location: GitLocation,
+        source_path: str,
+        github_token: str | None,
+        archive_path: Path,
+        log_diagnostics_on_not_found: bool,
+    ) -> None:
+        """Fetch the repository archive to *archive_path*, mapping an HTTP 404 to ``_ArchiveNotFoundError``."""
+        try:
+            self._tarball_client.download(
+                owner=git_location.owner,
+                repository=git_location.repository,
+                ref=git_location.branch,
+                github_token=github_token,
+                destination=archive_path,
+            )
+        except httpx.HTTPStatusError as http_exc:
+            if http_exc.response.status_code != 404:
+                raise
+            # Missing repo, ref or (for a private repo) visibility: the same contract the per-file
+            # download had, so callers that expect an absent override directory keep treating it as benign.
+            if log_diagnostics_on_not_found:
+                self._log_archive_not_found(
+                    response=http_exc.response,
+                    git_location=git_location,
+                    source_path=source_path,
+                    github_token=github_token,
+                )
+            raise _ArchiveNotFoundError(
+                f"github://{git_location.owner}/{git_location.repository}/{source_path} "
+                "not found (HTTP 404)"
+            ) from http_exc
+
+    @staticmethod
+    def _log_archive_not_found(
+        *,
+        response: httpx.Response,
+        git_location: GitLocation,
+        source_path: str,
+        github_token: str | None,
+    ) -> None:
+        """Log what GitHub said when the archive request itself returned 404 (BAI-941), with no extra request.
+
+        GitHub answers 404 for a missing repo or ref and for a private repo the caller's credentials cannot see.
+        The refused response already carries its message and rate limit headers, so reading them replaces the
+        Contents API probe that used to cost a REST call.
+        """
+        try:
+            body_message = response.json().get("message")
+        except Exception:
+            body_message = response.text[:200]
+        logger.error(
+            "GitHub archive request returned 404 for %s/%s (ref=%s, path=%s, token_set=%s) "
+            "rate_limit_remaining=%s rate_limit_reset=%s body_message=%r",
+            git_location.owner,
+            git_location.repository,
+            git_location.branch or "(default branch)",
+            source_path or "(repository root)",
+            bool(github_token),
+            response.headers.get("X-RateLimit-Remaining"),
+            response.headers.get("X-RateLimit-Reset"),
+            body_message,
+        )
+
     def _fetch_to_directory(
         self,
         *,
@@ -385,32 +484,26 @@ class GithubDirectoryDownloader:
                     dir=target_dir.parent, prefix=f"{target_dir.name}.archive."
                 ) as scratch:
                     archive_path = Path(scratch) / "repository.tar.gz"
-                    try:
-                        self._tarball_client.download(
-                            owner=git_location.owner,
-                            repository=git_location.repository,
-                            ref=git_location.branch,
-                            github_token=github_token,
-                            destination=archive_path,
-                        )
-                    except httpx.HTTPStatusError as http_exc:
-                        if http_exc.response.status_code == 404:
-                            # Missing repo, ref or (for a private repo) visibility: the same
-                            # contract the per-file download had, so callers that expect an
-                            # absent override directory keep treating it as benign.
-                            raise FileNotFoundError(
-                                f"github://{git_location.owner}/"
-                                f"{git_location.repository}/{source_path} "
-                                "not found (HTTP 404)"
-                            ) from http_exc
-                        raise
+                    self._download_archive(
+                        git_location=git_location,
+                        source_path=source_path,
+                        github_token=github_token,
+                        archive_path=archive_path,
+                        log_diagnostics_on_not_found=log_diagnostics_on_not_found,
+                    )
                     self._extract_source_path(
                         archive_path=archive_path,
                         source_path=source_path,
                         staging_dir=staging_dir,
                     )
             except (ValueError, FileNotFoundError) as exc:
-                if isinstance(exc, FileNotFoundError) and log_diagnostics_on_not_found:
+                if (
+                    isinstance(exc, FileNotFoundError)
+                    and not isinstance(exc, _ArchiveNotFoundError)
+                    and log_diagnostics_on_not_found
+                ):
+                    # The archive downloaded but lacks the path. A 404 on the archive request already
+                    # logged GitHub's own answer, so it needs no second (REST) request.
                     self._log_fetch_failure_diagnostics(
                         git_location=git_location,
                         source_path=source_path,
@@ -429,7 +522,12 @@ class GithubDirectoryDownloader:
                 status_code = ""
                 if hasattr(exc, "response") and hasattr(exc.response, "status_code"):
                     status_code = f" [HTTP {exc.response.status_code}]"
-                raise ValueError(
+                failure_type = (
+                    TarballTransportError
+                    if isinstance(exc, httpx.TransportError)
+                    else ValueError
+                )
+                raise failure_type(
                     f"Unable to download github:// directory into cache: {source_uri} — "
                     f"{exc_type}{status_code}: {exc_detail}"
                 ) from exc
@@ -486,6 +584,8 @@ class GithubDirectoryDownloader:
                     continue
                 if not (member.isfile() or member.issym()):
                     continue
+                if repository_parts[-1] == _GITATTRIBUTES_NAME and member.isfile():
+                    self._warn_on_export_attributes(archive=archive, member=member)
                 destination_parts = self._destination_parts(
                     repository_parts=repository_parts, source_parts=source_parts
                 )
@@ -516,6 +616,31 @@ class GithubDirectoryDownloader:
         if not source_path_found:
             raise FileNotFoundError(
                 f"Path '{source_path}' was not found in the repository"
+            )
+
+    @staticmethod
+    def _warn_on_export_attributes(
+        *, archive: tarfile.TarFile, member: tarfile.TarInfo
+    ) -> None:
+        """Warn when a ``.gitattributes`` file makes ``git archive`` drop or rewrite files.
+
+        ``export-ignore`` paths are absent from the archive and ``export-subst`` files are rewritten, so a
+        later change to the repository can remove files from what we deliver with no error. Only the fact is
+        logged, never the file's content.
+        """
+        source_file = archive.extractfile(member)
+        if source_file is None:
+            return
+        with source_file:
+            content = source_file.read(_GITATTRIBUTES_MAX_BYTES)
+        # A commented-out line is not an attribute.
+        active_lines = (
+            line for line in content.splitlines() if not line.lstrip().startswith(b"#")
+        )
+        if any(_EXPORT_ATTRIBUTE_PATTERN.search(line) for line in active_lines):
+            logger.warning(
+                "A .gitattributes in the archive uses export-ignore or export-subst; "
+                "files it names are missing from, or rewritten in, the downloaded content"
             )
 
     @staticmethod

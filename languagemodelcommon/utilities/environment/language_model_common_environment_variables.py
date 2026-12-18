@@ -624,6 +624,24 @@ class LanguageModelCommonEnvironmentVariables(
         return os.environ.get("GITHUB_TOKEN")
 
     @property
+    def github_archive_max_bytes(self) -> Optional[int]:
+        """Largest GitHub repository archive a ``github://`` download accepts, in bytes.
+
+        ``GITHUB_ARCHIVE_MAX_BYTES``; unset or blank keeps the downloader default (256 MiB). A value that is not a
+        positive integer raises ``ValueError`` so a typo does not silently fall back to the default.
+        """
+        raw = os.environ.get("GITHUB_ARCHIVE_MAX_BYTES")
+        if raw is None or not raw.strip():
+            return None
+        try:
+            value = int(raw.strip())
+        except ValueError as exc:
+            raise ValueError("GITHUB_ARCHIVE_MAX_BYTES must be an integer") from exc
+        if value < 1:
+            raise ValueError("GITHUB_ARCHIVE_MAX_BYTES must be at least 1")
+        return value
+
+    @property
     def github_app_id(self) -> Optional[str]:
         return os.environ.get("GITHUB_APP_ID")
 
