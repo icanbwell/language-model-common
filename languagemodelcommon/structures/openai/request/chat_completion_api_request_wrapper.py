@@ -357,10 +357,12 @@ class ChatCompletionApiRequestWrapper(ChatRequestWrapper):
         self, *, request_id: str, usage_metadata: UsageMetadata | None, source: str
     ) -> str:
         logger.debug("Creating final SSE message from source: %s", source)
-        # Emit a final chunk with usage before [DONE] so clients that set
-        # stream_options.include_usage=true can see token counts.
+        # As in OpenAI's API, a usage chunk goes before [DONE] only when the
+        # request set stream_options.include_usage: it has no choices, which a
+        # client that did not ask for it may not handle.
         parts: list[str] = []
-        if usage_metadata:
+        stream_options = self.request.stream_options
+        if usage_metadata and stream_options and stream_options.get("include_usage"):
             usage = CompletionUsage(
                 prompt_tokens=usage_metadata["input_tokens"],
                 completion_tokens=usage_metadata["output_tokens"],

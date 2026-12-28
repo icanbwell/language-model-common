@@ -172,13 +172,16 @@ def _responses_wrapper(*, stream: bool) -> ResponsesApiRequestWrapper:
     )
 
 
-def _completions_wrapper(*, stream: bool) -> ChatCompletionApiRequestWrapper:
+def _completions_wrapper(
+    *, stream: bool, stream_options: dict[str, bool] | None = None
+) -> ChatCompletionApiRequestWrapper:
     return ChatCompletionApiRequestWrapper(
         chat_request=ChatRequest.model_validate(
             {
                 "model": "test-model",
                 "messages": [{"role": "user", "content": "hello"}],
                 "stream": stream,
+                "stream_options": stream_options,
             }
         ),
         enable_debug_logging=False,
@@ -260,7 +263,9 @@ async def test_streamed_response_ends_once_with_the_turns_summed_usage() -> None
 async def test_streamed_chat_completion_ends_once_with_the_turns_summed_usage() -> None:
     chunks = _reply_stream(
         converter=_converter(),
-        wrapper=_completions_wrapper(stream=True),
+        wrapper=_completions_wrapper(
+            stream=True, stream_options={"include_usage": True}
+        ),
         replies=_tool_call_then_answer(
             first=_FIRST_CALL.usage(), second=_SECOND_CALL.usage()
         ),
@@ -276,6 +281,33 @@ async def test_streamed_chat_completion_ends_once_with_the_turns_summed_usage() 
     usage = usage_chunk["usage"]
     assert (usage["prompt_tokens"], usage["completion_tokens"]) == (300, 30)
     assert usage["total_tokens"] == 330
+
+
+@pytest.mark.parametrize(
+    "stream_options",
+    [
+        pytest.param(None, id="no-stream-options"),
+        pytest.param({}, id="include-usage-absent"),
+        pytest.param({"include_usage": False}, id="include-usage-false"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_streamed_chat_completion_sends_no_usage_chunk_unless_asked(
+    stream_options: dict[str, bool] | None,
+) -> None:
+    chunks = _reply_stream(
+        converter=_converter(),
+        wrapper=_completions_wrapper(stream=True, stream_options=stream_options),
+        replies=_tool_call_then_answer(
+            first=_FIRST_CALL.usage(), second=_SECOND_CALL.usage()
+        ),
+    )
+
+    payloads = await _sse_payloads(chunks=chunks)
+
+    assert payloads[-1] == "[DONE]"
+    # Clients commonly read choices[0] of every chunk, so none may be empty.
+    assert all(json.loads(p)["choices"] for p in payloads[:-1])
 
 
 class _ExecutionStep:

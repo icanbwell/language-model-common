@@ -28,7 +28,7 @@ class ChatRequestWrapper(abc.ABC):
 
     def record_model_call_usage(self, *, usage_metadata: UsageMetadata) -> None:
         """Add one model call's token usage to this request's total."""
-        self._turn_usage = add_usage(self._turn_usage, usage_metadata)
+        self._turn_usage = add_usage(left=self._turn_usage, right=usage_metadata)
 
     @property
     def turn_usage(self) -> UsageMetadata | None:
