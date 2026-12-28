@@ -3,8 +3,8 @@ import json
 from abc import abstractmethod
 from typing import AsyncIterable, Literal, Any, List, Optional
 
-from langchain_core.messages import AnyMessage
-from langchain_core.messages.ai import UsageMetadata
+from langchain_core.messages import AIMessage, AnyMessage
+from langchain_core.messages.ai import UsageMetadata, add_usage
 from starlette.responses import StreamingResponse, JSONResponse
 
 from languagemodelcommon.configs.schemas.config_schema import AgentConfig
@@ -20,6 +20,37 @@ class ChatRequestWrapper(abc.ABC):
     """This is the abstract base class for ChatCompletionRequestWrapper and ResponsesApiRequestWrapper."""
 
     """model: The model to use for the chat request.  This is used for tools that need to know which model is being used, such as a tool that extracts a JSON object from the message content and needs to know which model's response format to expect."""
+
+    # Summed token usage of this request's model calls. A wrapper is built per
+    # request, so the total never crosses requests (the converter and streaming
+    # manager are shared, and hold none of it).
+    _turn_usage: UsageMetadata | None = None
+
+    def record_model_call_usage(self, *, usage_metadata: UsageMetadata) -> None:
+        """Add one model call's token usage to this request's total."""
+        self._turn_usage = add_usage(self._turn_usage, usage_metadata)
+
+    @property
+    def turn_usage(self) -> UsageMetadata | None:
+        """Token usage of every model call recorded for this request, or None."""
+        return self._turn_usage
+
+    def usages_for_reply(self, *, responses: List[AnyMessage]) -> list[UsageMetadata]:
+        """
+        The usage a non-streamed reply reports.
+
+        The recorded model calls come first: a caller that rebuilds the reply from
+        the event stream passes messages that carry no usage. When nothing was
+        recorded (the graph ran without the event stream), the messages' own usage
+        is used.
+        """
+        if self._turn_usage:
+            return [self._turn_usage]
+        return [
+            m.usage_metadata
+            for m in responses
+            if isinstance(m, AIMessage) and m.usage_metadata
+        ]
 
     @property
     @abstractmethod

@@ -309,13 +309,8 @@ class ChatCompletionApiRequestWrapper(ChatRequestWrapper):
         json_output_requested: Optional[bool],
         responses: List[AnyMessage],
     ) -> dict[str, Any]:
-        # add usage metadata from each message into a total usage metadata
         total_usage_metadata: CompletionUsage = self.convert_usage_meta_data_to_openai(
-            usages=[
-                m.usage_metadata
-                for m in responses
-                if hasattr(m, "usage_metadata") and m.usage_metadata
-            ]
+            usages=self.usages_for_reply(responses=responses)
         )
 
         output_messages_raw: List[ChatCompletionMessage | None] = [
