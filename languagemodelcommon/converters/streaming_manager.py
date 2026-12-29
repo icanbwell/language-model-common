@@ -138,7 +138,7 @@ class LangGraphStreamingManager(StreamContextMixin):
     - ``on_chat_model_stream`` – Token-by-token LLM output (main response text).
     - ``on_tool_start`` / ``on_tool_end`` – MCP tool invocation lifecycle.
     - ``on_tool_error`` – Errors during tool execution.
-    - ``on_chain_end`` – Final usage metadata for the request.
+    - ``on_chain_end`` – Flush buffered text. The converter alone ends the stream.
 
     Instantiated via DI container (`ContainerFactory`) and injected into
     `LangGraphToOpenAIConverter`.
@@ -363,8 +363,8 @@ class LangGraphStreamingManager(StreamContextMixin):
         chat_request_wrapper: ChatRequestWrapper,
         request_information: RequestInformation,
     ) -> AsyncGenerator[str, None]:
-        data = event["data"] if "data" in event else {}
-        output: Dict[str, Any] | str | None = data.get("output")
+        # No terminal event here: this fires for every chain, including the inner
+        # agent before the outer graph has finished, and a stream ends only once.
         buffered_chunk = await self._stream_buffer_manager.buffer_content(
             content_text="",
             force_flush=True,
@@ -375,12 +375,6 @@ class LangGraphStreamingManager(StreamContextMixin):
                 content=buffered_chunk,
                 usage_metadata=None,
                 source="on_chat_model_stream",
-            )
-        if output and isinstance(output, dict) and "usage_metadata" in output:
-            yield chat_request_wrapper.create_final_sse_message(
-                request_id=request_information.request_id,
-                usage_metadata=output["usage_metadata"],
-                source="on_chain_end",
             )
         self._stream_debug_output_manager.clear()
 
@@ -469,6 +463,12 @@ class LangGraphStreamingManager(StreamContextMixin):
         chat_request_wrapper: ChatRequestWrapper,
         request_information: RequestInformation,
     ) -> AsyncGenerator[str | None, None]:
+        output = event["data"].get("output") if "data" in event else None
+        if isinstance(output, AIMessage) and output.usage_metadata:
+            chat_request_wrapper.record_model_call_usage(
+                usage_metadata=output.usage_metadata
+            )
+
         # pop_streamed_output must run every turn regardless of debug mode --
         # append_fragment in _handle_on_chat_model_stream runs unconditionally,
         # so skipping this pop when debug is off would leak buffered

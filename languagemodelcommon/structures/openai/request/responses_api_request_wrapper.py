@@ -801,12 +801,7 @@ class ResponsesApiRequestWrapper(ChatRequestWrapper):
                 )
             )
 
-        # Aggregate usage from all response messages
-        usage_list: list[UsageMetadata] = [
-            m.usage_metadata
-            for m in responses
-            if hasattr(m, "usage_metadata") and m.usage_metadata
-        ]
+        usage_list = self.usages_for_reply(responses=responses)
         response_usage: ResponseUsage | None = (
             self._convert_usage_to_response_usage(usage_list) if usage_list else None
         )

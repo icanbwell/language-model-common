@@ -26,6 +26,8 @@ from languagemodelcommon.utilities.request_information import RequestInformation
 class _FakeChatRequestWrapper:
     """Minimal SSE-message stub, mirroring the fake used in test_streaming_manager.py."""
 
+    turn_usage = None
+
     def create_sse_message(
         self,
         *,

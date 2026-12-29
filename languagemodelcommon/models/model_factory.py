@@ -93,6 +93,9 @@ class ModelFactory:
         # model_parameters_dict["streaming"] = True
         llm: BaseChatModel
         if model_vendor == "openai":
+            # langchain-openai asks for usage only at OpenAI's own address. A config
+            # for an endpoint that rejects stream_options sets stream_usage: false.
+            model_parameters_dict.setdefault("stream_usage", True)
             llm = ChatOpenAI(**model_parameters_dict)
         elif model_config.provider == "google":
             scoped_credentials = self.get_google_credentials()
