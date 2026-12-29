@@ -339,7 +339,9 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                 source="error",
             )
             yield chat_request_wrapper.create_final_sse_message(
-                request_id=request_id, usage_metadata=None, source="final"
+                request_id=request_id,
+                usage_metadata=chat_request_wrapper.turn_usage,
+                source="final",
             )
             return
         except AuthorizationNeededException as e:
@@ -413,7 +415,9 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                     source="error",
                 )
                 yield chat_request_wrapper.create_final_sse_message(
-                    request_id=request_id, usage_metadata=None, source="final"
+                    request_id=request_id,
+                    usage_metadata=chat_request_wrapper.turn_usage,
+                    source="final",
                 )
                 return
 
@@ -434,7 +438,9 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                     source="error",
                 )
                 yield chat_request_wrapper.create_final_sse_message(
-                    request_id=request_id, usage_metadata=None, source="final"
+                    request_id=request_id,
+                    usage_metadata=chat_request_wrapper.turn_usage,
+                    source="final",
                 )
                 return
 
@@ -457,7 +463,9 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
             )
 
         yield chat_request_wrapper.create_final_sse_message(
-            request_id=request_id, usage_metadata=None, source="final"
+            request_id=request_id,
+            usage_metadata=chat_request_wrapper.turn_usage,
+            source="final",
         )
 
     async def call_agent_with_input(

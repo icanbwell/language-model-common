@@ -95,6 +95,7 @@ async def test_streaming_without_a_start_event_emits_only_the_final_chunk(
 
     class _NoStartEventWrapper:
         enable_debug_logging = False
+        turn_usage = None
 
         def create_stream_start_sse_event(
             self, *, request_id: str, source: str
@@ -130,6 +131,7 @@ async def test_failing_stream_start_event_goes_through_stream_error_handling(
 
     class _FailingStartEventWrapper:
         enable_debug_logging = False
+        turn_usage = None
 
         def create_stream_start_sse_event(
             self, *, request_id: str, source: str
