@@ -236,7 +236,10 @@ async def test_failed_turn_is_recorded_and_the_response_is_unchanged(
 async def test_unknown_failure_logs_its_class_name_so_a_category_can_be_added(
     error: Exception, logged: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with caplog.at_level(logging.WARNING):
+    with caplog.at_level(
+        logging.INFO,
+        logger="languagemodelcommon.converters.langgraph_to_openai_converter",
+    ):
         await _payloads(
             wrapper=_responses_wrapper(), model=_FailingChatModel(error=error)
         )
@@ -244,7 +247,8 @@ async def test_unknown_failure_logs_its_class_name_so_a_category_can_be_added(
     lines = [
         r.getMessage()
         for r in caplog.records
-        if r.getMessage().startswith("Turn failure has no category")
+        if r.levelno == logging.INFO
+        and r.getMessage().startswith("Turn failure has no category")
     ]
     assert lines == (
         [

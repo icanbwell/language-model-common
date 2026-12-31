@@ -197,7 +197,8 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
             return TurnFailureCategory.CREDENTIALS
         if cls._is_timeout_exception(error):
             return TurnFailureCategory.TIMEOUT
-        logger.warning(
+        # INFO: the caller already logs the failure at ERROR. This line makes it searchable.
+        logger.info(
             "Turn failure has no category: request_id=%s error_class=%s",
             request_id,
             type(error.__cause__ or error).__name__,
