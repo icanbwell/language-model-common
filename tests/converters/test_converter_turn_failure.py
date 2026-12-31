@@ -52,7 +52,7 @@ from languagemodelcommon.utilities.tool_display_name_mapper import (
     ToolDisplayNameMapper,
 )
 
-_SECRET = "text-that-must-not-leave-the-process"
+_PROVIDER_DETAIL = "text-that-must-not-leave-the-process"
 
 
 class _FailingChatModel(BaseChatModel):
@@ -162,17 +162,19 @@ def _completed_response(*, payloads: list[str]) -> dict[str, Any]:
 
 _FAILURES = [
     pytest.param(
-        httpx.ReadTimeout(_SECRET), "ReadTimeout", "server_error", id="timeout"
+        httpx.ReadTimeout(_PROVIDER_DETAIL), "ReadTimeout", "server_error", id="timeout"
     ),
-    pytest.param(ValueError(_SECRET), "ValueError", "server_error", id="unexpected"),
     pytest.param(
-        ValueError(f"input is too long for requested model {_SECRET}"),
+        ValueError(_PROVIDER_DETAIL), "ValueError", "server_error", id="unexpected"
+    ),
+    pytest.param(
+        ValueError(f"input is too long for requested model {_PROVIDER_DETAIL}"),
         "ValueError",
         "server_error",
         id="input-too-long",
     ),
     pytest.param(
-        ValueError(f"unable to locate credentials {_SECRET}"),
+        ValueError(f"unable to locate credentials {_PROVIDER_DETAIL}"),
         "ValueError",
         "server_error",
         id="credentials",
@@ -198,7 +200,7 @@ async def test_failed_turn_is_recorded_and_ends_with_status_failed(
     response = _completed_response(payloads=payloads)
     assert response["status"] == "failed"
     assert response["error"]["code"] == code
-    assert _SECRET not in json.dumps(response)
+    assert _PROVIDER_DETAIL not in json.dumps(response)
     assert payloads.count("[DONE]") == 1
 
 
@@ -256,7 +258,7 @@ async def test_failed_chat_completion_is_recorded_without_a_new_wire_field() -> 
     wrapper = _completions_wrapper()
 
     payloads = await _payloads(
-        wrapper=wrapper, model=_FailingChatModel(error=ValueError(_SECRET))
+        wrapper=wrapper, model=_FailingChatModel(error=ValueError(_PROVIDER_DETAIL))
     )
 
     assert wrapper.turn_failure == TurnFailure(
@@ -284,7 +286,7 @@ def test_non_streamed_body_reports_a_failed_turn(
 ) -> None:
     wrapper = _responses_wrapper()
     if failed:
-        wrapper.record_turn_failure(error=ValueError(_SECRET))
+        wrapper.record_turn_failure(error=ValueError(_PROVIDER_DETAIL))
 
     body = wrapper.create_non_streaming_response(
         request_id="req-1", json_output_requested=None, responses=[]
