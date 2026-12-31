@@ -11,7 +11,10 @@ from languagemodelcommon.configs.schemas.config_schema import AgentConfig
 from languagemodelcommon.structures.openai.message.chat_message_wrapper import (
     ChatMessageWrapper,
 )
-from languagemodelcommon.structures.openai.request.turn_failure import TurnFailure
+from languagemodelcommon.structures.openai.request.turn_failure import (
+    TurnFailure,
+    TurnFailureCategory,
+)
 
 # SEP-1865 (MCP Apps) protocol version this repo's mcp_app SSE event targets.
 MCP_APPS_PROTOCOL_VERSION = "2026-01-26"
@@ -31,10 +34,10 @@ class ChatRequestWrapper(abc.ABC):
     # Held per request for the same reason as the usage above.
     _turn_failure: TurnFailure | None = None
 
-    def record_turn_failure(self, *, error: Exception) -> None:
+    def record_turn_failure(self, *, category: TurnFailureCategory) -> None:
         """Mark this request's turn as failed. The first failure recorded stands."""
         if self._turn_failure is None:
-            self._turn_failure = TurnFailure.from_exception(error=error)
+            self._turn_failure = TurnFailure(category=category)
 
     @property
     def turn_failure(self) -> TurnFailure | None:

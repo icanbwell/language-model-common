@@ -29,14 +29,23 @@ as `ok` and stored as a normal answer.
   `response.completed`. Rejected: `langchain-openai` raises when `response.error`
   is set, which hides the message in the same way. It also changes the value of a
   public field, and no known client needs it.
-* D: Record the failure on the per-request wrapper only. Chosen.
+* D: Record the exception class name on the per-request wrapper. Rejected: the
+  names come from vendor code, and some say little (a missing AWS credential can
+  be a `ValueError`).
+* E: Record a category from a fixed list on the per-request wrapper. Chosen.
 
 ## Decision Outcome
 
-`ChatRequestWrapper.turn_failure` is a `TurnFailure` (an exception class name) or
-`None`. The converter records it wherever it replaces the answer with an error
-message. A login prompt (`AuthorizationNeededException`) is not a failure. Nothing
-sent to a client changes.
+`ChatRequestWrapper.turn_failure` is a `TurnFailure` or `None`. Its `category` is
+`timeout`, `rate_limit`, `input_too_long`, `credentials` or `unknown`. The
+converter records it wherever it replaces the answer with an error message. A
+login prompt (`AuthorizationNeededException`) is not a failure. Nothing sent to a
+client changes.
+
+A failure that fits no category is `unknown`, and the converter logs
+`Turn failure has no category` with the request id and the exception class name.
+A class name that keeps appearing there is the reason to add a category. Adding
+one is an additive change, so a reader must accept a value it does not know.
 
 `call_agent_with_input` with `stream=False` does not record a failure, because it
 raises an `HTTPException` and the caller already sees that. `Pipeline` builds its
@@ -44,6 +53,7 @@ non-streamed reply from the same stream, so there the failure is recorded.
 
 ### Consequences
 
+* Good: a change of vendor or SDK does not change the recorded value.
 * Good: the hosting service can count and store a failed turn as failed.
 * Good: no client sees a different response.
 * Bad: a client outside the process still cannot tell a failed turn from a

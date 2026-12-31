@@ -133,7 +133,7 @@ async def test_failing_stream_start_event_goes_through_stream_error_handling(
         enable_debug_logging = False
         turn_usage = None
 
-        def record_turn_failure(self, *, error: Exception) -> None:
+        def record_turn_failure(self, *, category: str) -> None:
             pass
 
         def create_stream_start_sse_event(

@@ -7,6 +7,7 @@ scripted.
 """
 
 import json
+import logging
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock
@@ -14,6 +15,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from botocore.exceptions import TokenRetrievalError
+from fastapi import HTTPException
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
@@ -46,7 +48,10 @@ from languagemodelcommon.structures.openai.request.chat_request_wrapper import (
 from languagemodelcommon.structures.openai.request.responses_api_request_wrapper import (
     ResponsesApiRequestWrapper,
 )
-from languagemodelcommon.structures.openai.request.turn_failure import TurnFailure
+from languagemodelcommon.structures.openai.request.turn_failure import (
+    TurnFailure,
+    TurnFailureCategory,
+)
 from languagemodelcommon.utilities.environment.language_model_common_environment_variables import (
     LanguageModelCommonEnvironmentVariables,
 )
@@ -170,34 +175,42 @@ def _completed_response(*, payloads: list[str]) -> dict[str, Any]:
     return response
 
 
-# The converter wraps a provider error in its own exception and re-raises a token error
-# as it is, so these cover the name of the cause and the name of the error itself.
+class _BrandNewProviderError(Exception):
+    pass
+
+
 _FAILURES = (
-    pytest.param(httpx.ReadTimeout(_PROVIDER_DETAIL), "ReadTimeout", id="timeout"),
-    pytest.param(ValueError(_PROVIDER_DETAIL), "ValueError", id="unexpected"),
+    pytest.param(
+        httpx.ReadTimeout(_PROVIDER_DETAIL), TurnFailureCategory.TIMEOUT, id="timeout"
+    ),
     pytest.param(
         ValueError(f"input is too long for requested model {_PROVIDER_DETAIL}"),
-        "ValueError",
+        TurnFailureCategory.INPUT_TOO_LONG,
         id="input-too-long",
     ),
     pytest.param(
         ValueError(f"unable to locate credentials {_PROVIDER_DETAIL}"),
-        "ValueError",
+        TurnFailureCategory.CREDENTIALS,
         id="credentials",
     ),
     pytest.param(
         TokenRetrievalError(provider="sso", error_msg="expired"),
-        "TokenRetrievalError",
+        TurnFailureCategory.CREDENTIALS,
         id="token-retrieval",
+    ),
+    pytest.param(
+        _BrandNewProviderError(_PROVIDER_DETAIL),
+        TurnFailureCategory.UNKNOWN,
+        id="not-seen-before",
     ),
 )
 
 
 @pytest.mark.parametrize("partial", ["", "Your medications are"])
-@pytest.mark.parametrize("error, error_type", _FAILURES)
+@pytest.mark.parametrize("error, category", _FAILURES)
 @pytest.mark.asyncio
 async def test_failed_turn_is_recorded_and_the_response_is_unchanged(
-    error: Exception, error_type: str, partial: str
+    error: Exception, category: TurnFailureCategory, partial: str
 ) -> None:
     wrapper = _responses_wrapper()
 
@@ -205,20 +218,61 @@ async def test_failed_turn_is_recorded_and_the_response_is_unchanged(
         wrapper=wrapper, model=_FailingChatModel(partial=partial, error=error)
     )
 
-    assert wrapper.turn_failure == TurnFailure(error_type=error_type)
+    assert wrapper.turn_failure == TurnFailure(category=category)
     # langchain-openai raises when `response.error` is set, which would hide the message
     # already written for the user (ADR 0013).
     response = _completed_response(payloads=payloads)
     assert (response["status"], response["error"]) == ("completed", None)
 
 
+@pytest.mark.parametrize(
+    "error, logged",
+    [
+        pytest.param(_BrandNewProviderError(_PROVIDER_DETAIL), True, id="unknown"),
+        pytest.param(httpx.ReadTimeout(_PROVIDER_DETAIL), False, id="known"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_rate_limited_turn_is_recorded_as_a_rate_limit() -> None:
+async def test_unknown_failure_logs_its_class_name_so_a_category_can_be_added(
+    error: Exception, logged: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        await _payloads(
+            wrapper=_responses_wrapper(), model=_FailingChatModel(error=error)
+        )
+
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("Turn failure has no category")
+    ]
+    assert lines == (
+        [
+            "Turn failure has no category: request_id=req-1 "
+            "error_class=_BrandNewProviderError"
+        ]
+        if logged
+        else []
+    )
+
+
+@pytest.mark.parametrize(
+    "partial",
+    [
+        pytest.param("", id="retries-exhausted"),
+        pytest.param("Your", id="after-partial-text"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_rate_limited_turn_is_recorded_as_a_rate_limit(
+    partial: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RATE_LIMIT_MAX_RETRIES", "1")
+    monkeypatch.setenv("RATE_LIMIT_RETRY_BASE_DELAY_MS", "1")
     wrapper = _responses_wrapper()
-    # Partial text first: a rate limit before any output is retried with backoff.
     request = httpx.Request("POST", "https://model.example")
     model = _FailingChatModel(
-        partial="Your",
+        partial=partial,
         error=httpx.HTTPStatusError(
             "Too many requests",
             request=request,
@@ -228,7 +282,7 @@ async def test_rate_limited_turn_is_recorded_as_a_rate_limit() -> None:
 
     await _payloads(wrapper=wrapper, model=model)
 
-    assert wrapper.turn_failure == TurnFailure(error_type="RateLimitException")
+    assert wrapper.turn_failure == TurnFailure(category=TurnFailureCategory.RATE_LIMIT)
 
 
 @pytest.mark.asyncio
@@ -258,7 +312,7 @@ async def test_failed_chat_completion_is_recorded_without_a_new_wire_field() -> 
         wrapper=wrapper, model=_FailingChatModel(error=ValueError(_PROVIDER_DETAIL))
     )
 
-    assert wrapper.turn_failure == TurnFailure(error_type="ValueError")
+    assert wrapper.turn_failure == TurnFailure(category=TurnFailureCategory.UNKNOWN)
     # The OpenAI SDK raises on a chunk with a top-level `error`, which would hide the
     # message already written for the user.
     assert all("error" not in json.loads(p) for p in payloads if p != "[DONE]")
@@ -310,13 +364,43 @@ async def test_non_streamed_pipeline_records_a_failed_turn() -> None:
     reply = await pipeline.run_non_streaming(context=context)
 
     assert reply.startswith("Your medications are")
-    assert wrapper.turn_failure == TurnFailure(error_type="ValueError")
+    assert wrapper.turn_failure == TurnFailure(category=TurnFailureCategory.UNKNOWN)
+
+
+@pytest.mark.asyncio
+async def test_direct_non_streamed_call_raises_and_records_nothing() -> None:
+    wrapper = ResponsesApiRequestWrapper(
+        chat_request=ResponsesRequest.model_validate(
+            {"model": "test-model", "input": "hello", "stream": False}
+        ),
+        enable_debug_logging=False,
+        environment_variables=LanguageModelCommonEnvironmentVariables(),
+    )
+    converter = _converter()
+    graph = await converter.create_graph_for_llm_async(
+        llm=_FailingChatModel(error=ValueError(_PROVIDER_DETAIL)),
+        tools=[],
+        store=None,
+        checkpointer=None,
+    )
+
+    with pytest.raises(HTTPException):
+        await converter.call_agent_with_input(
+            chat_request_wrapper=wrapper,
+            compiled_state_graph=graph,
+            system_messages=[],
+            request_information=RequestInformation(request_id="req-1", headers={}),
+            config=None,
+            state=None,
+        )
+
+    assert wrapper.turn_failure is None
 
 
 def test_first_failure_stands() -> None:
     wrapper = _responses_wrapper()
 
-    wrapper.record_turn_failure(error=ValueError("first"))
-    wrapper.record_turn_failure(error=KeyError("second"))
+    wrapper.record_turn_failure(category=TurnFailureCategory.TIMEOUT)
+    wrapper.record_turn_failure(category=TurnFailureCategory.UNKNOWN)
 
-    assert wrapper.turn_failure == TurnFailure(error_type="ValueError")
+    assert wrapper.turn_failure == TurnFailure(category=TurnFailureCategory.TIMEOUT)
