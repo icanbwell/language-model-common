@@ -11,6 +11,7 @@ from languagemodelcommon.configs.schemas.config_schema import AgentConfig
 from languagemodelcommon.structures.openai.message.chat_message_wrapper import (
     ChatMessageWrapper,
 )
+from languagemodelcommon.structures.openai.request.turn_failure import TurnFailure
 
 # SEP-1865 (MCP Apps) protocol version this repo's mcp_app SSE event targets.
 MCP_APPS_PROTOCOL_VERSION = "2026-01-26"
@@ -25,6 +26,20 @@ class ChatRequestWrapper(abc.ABC):
     # request, so the total never crosses requests (the converter and streaming
     # manager are shared, and hold none of it).
     _turn_usage: UsageMetadata | None = None
+
+    # Set when the turn ended with an error message in place of a finished answer.
+    # Held per request for the same reason as the usage above.
+    _turn_failure: TurnFailure | None = None
+
+    def record_turn_failure(self, *, error: Exception) -> None:
+        """Mark this request's turn as failed. The first failure recorded stands."""
+        if self._turn_failure is None:
+            self._turn_failure = TurnFailure.from_exception(error=error)
+
+    @property
+    def turn_failure(self) -> TurnFailure | None:
+        """Why the turn failed, or None when it finished or is still running."""
+        return self._turn_failure
 
     def record_model_call_usage(self, *, usage_metadata: UsageMetadata) -> None:
         """Add one model call's token usage to this request's total."""

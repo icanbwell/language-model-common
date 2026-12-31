@@ -304,6 +304,7 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                 ):
                     yield chunk
         except TokenRetrievalError as e:
+            chat_request_wrapper.record_turn_failure(error=e)
             message: str = f"Token retrieval error: {e}.  If you are running locally, your AWS session may have expired.  Please re-authenticate using `aws sso login --profile [role]`."
             logger.exception(message)
             yield chat_request_wrapper.create_sse_message(
@@ -313,6 +314,7 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                 source="error",
             )
         except RateLimitException as e:
+            chat_request_wrapper.record_turn_failure(error=e)
             # Raised once _stream_graph_with_messages_async has exhausted its
             # retry-with-backoff budget (or the 429 arrived mid-stream, after
             # partial output was already sent, where retrying would duplicate
@@ -399,6 +401,7 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                     if debug_msg is not None:
                         yield debug_msg
         except Exception as e:
+            chat_request_wrapper.record_turn_failure(error=e)
             tb = traceback.format_exc()
             logger.exception("Exception in _stream_resp_async_generator: %s\n%s", e, tb)
 

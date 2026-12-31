@@ -35,6 +35,7 @@ from openai.types.responses import (
     ResponseOutputText,
     ResponseOutputRefusal,
     ResponseCreatedEvent,
+    ResponseError,
     ResponseUsage,
 )
 from openai.types.responses.response import Conversation
@@ -694,6 +695,15 @@ class ResponsesApiRequestWrapper(ChatRequestWrapper):
             total_tokens=total_tokens,
         )
 
+    def _response_error(self) -> ResponseError | None:
+        """The OpenAI error object for a failed turn, with fixed text only."""
+        failure = self.turn_failure
+        if failure is None:
+            return None
+        return ResponseError(
+            code=failure.code, message="The answer could not be completed."
+        )
+
     @override
     def create_final_sse_message(
         self, *, request_id: str, usage_metadata: UsageMetadata | None, source: str
@@ -709,12 +719,15 @@ class ResponsesApiRequestWrapper(ChatRequestWrapper):
             response_usage = self._convert_usage_to_response_usage([usage_metadata])
 
         parallel_tool_calls = self.effective_parallel_tool_calls()
-        # Emit response.completed event with the full Response including usage
+        # Emit response.completed event with the full Response including usage. A failed
+        # turn keeps this event type, because clients read the conversation id and close
+        # the turn on it; `response.status` says whether the answer finished (ADR 0013).
         completed_event: ResponseCompletedEvent = ResponseCompletedEvent(
             response=Response(
                 id=request_id,
                 model=self.model,
-                status="completed",
+                status="failed" if self.turn_failure else "completed",
+                error=self._response_error(),
                 created_at=time.time(),
                 object="response",
                 output=[],
@@ -813,6 +826,8 @@ class ResponsesApiRequestWrapper(ChatRequestWrapper):
             output=output,
             model=self.model,
             object="response",
+            status="failed" if self.turn_failure else None,
+            error=self._response_error(),
             parallel_tool_calls=(
                 parallel_tool_calls if parallel_tool_calls is not None else False
             ),
