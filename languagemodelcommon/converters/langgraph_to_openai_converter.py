@@ -66,6 +66,9 @@ from languagemodelcommon.structures.openai.message.chat_message_wrapper import (
 from languagemodelcommon.structures.openai.request.chat_request_wrapper import (
     ChatRequestWrapper,
 )
+from languagemodelcommon.structures.openai.request.turn_failure import (
+    TurnFailureCategory,
+)
 from languagemodelcommon.utilities.environment.language_model_common_environment_variables import (
     LanguageModelCommonEnvironmentVariables,
 )
@@ -178,6 +181,29 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                 return True
             current = current.__cause__ or current.__context__
         return False
+
+    @classmethod
+    def _turn_failure_category(
+        cls, *, error: Exception, request_id: str
+    ) -> TurnFailureCategory:
+        """Sort a failure into a category, and log the class name when none fits."""
+        if cls._is_rate_limit_error(error):
+            return TurnFailureCategory.RATE_LIMIT
+        if cls._is_input_too_long_error(error):
+            return TurnFailureCategory.INPUT_TOO_LONG
+        if isinstance(
+            error, TokenRetrievalError
+        ) or cls._is_credential_resolution_error(error):
+            return TurnFailureCategory.CREDENTIALS
+        if cls._is_timeout_exception(error):
+            return TurnFailureCategory.TIMEOUT
+        # INFO: the caller already logs the failure at ERROR. This line makes it searchable.
+        logger.info(
+            "Turn failure has no category: request_id=%s error_class=%s",
+            request_id,
+            type(error.__cause__ or error).__name__,
+        )
+        return TurnFailureCategory.UNKNOWN
 
     @staticmethod
     def _get_retry_after_seconds(exception: BaseException) -> float | None:
@@ -304,6 +330,9 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                 ):
                     yield chunk
         except TokenRetrievalError as e:
+            chat_request_wrapper.record_turn_failure(
+                category=self._turn_failure_category(error=e, request_id=request_id)
+            )
             message: str = f"Token retrieval error: {e}.  If you are running locally, your AWS session may have expired.  Please re-authenticate using `aws sso login --profile [role]`."
             logger.exception(message)
             yield chat_request_wrapper.create_sse_message(
@@ -313,6 +342,9 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                 source="error",
             )
         except RateLimitException as e:
+            chat_request_wrapper.record_turn_failure(
+                category=self._turn_failure_category(error=e, request_id=request_id)
+            )
             # Raised once _stream_graph_with_messages_async has exhausted its
             # retry-with-backoff budget (or the 429 arrived mid-stream, after
             # partial output was already sent, where retrying would duplicate
@@ -399,6 +431,9 @@ class LangGraphToOpenAIConverter(StreamContextMixin):
                     if debug_msg is not None:
                         yield debug_msg
         except Exception as e:
+            chat_request_wrapper.record_turn_failure(
+                category=self._turn_failure_category(error=e, request_id=request_id)
+            )
             tb = traceback.format_exc()
             logger.exception("Exception in _stream_resp_async_generator: %s\n%s", e, tb)
 

@@ -28,6 +28,9 @@ class _FakeChatRequestWrapper:
 
     turn_usage = None
 
+    def record_turn_failure(self, *, category: str) -> None:
+        pass
+
     def create_sse_message(
         self,
         *,
